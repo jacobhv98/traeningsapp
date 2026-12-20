@@ -1,5 +1,5 @@
 // Cache-first: appen virker offline. Hæv VERSION ved hver udgivelse, så nye filer hentes.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const FILES = ['./', 'index.html', 'style.css', 'js/app.js', 'js/store.js', 'js/logic.js', 'manifest.webmanifest',
   'fonts/barlow-600.woff2', 'fonts/barlow-700.woff2', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });

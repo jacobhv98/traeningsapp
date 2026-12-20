@@ -25,6 +25,7 @@ function render() {
   clearInterval(tick); tick = null;
   const [name, ...args] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   (routes[name] || home)(...args);
+  document.body.dataset.view = name || 'home';
   document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === (name || '')));
   window.scrollTo(0, 0);
 }
@@ -45,25 +46,28 @@ function home() {
   const todays = data.program.passes.find(p => p.weekday === dow);
   const lastAct = data.activities.filter(x => !x.deleted).sort((x, y) => y.date.localeCompare(x.date))[0];
   if (!data.program.passes.length) return onboarding();
-  app.innerHTML = `
-  <section class="week ${b}">
-    <div class="week-num"><span class="big">${w}</span><span class="of">af ${data.cycle.length}</span></div>
-    <div class="week-meta"><b>Uge ${w}</b><span>${BLOCK[b]}</span>${b === 'deload' ? '<span class="tag blue">Deload: halve sæt, RPE maks 6</span>' : ''}</div>
-  </section>
-  <section class="pad">
-    ${a ? `<a class="btn primary wide" href="#/pas">Fortsæt ${esc(passById(a.passId)?.name)} (pas ${esc(a.passId)})</a>` : ''}
-    <h2 class="h2">${a ? 'Eller skift til et andet pas' : 'Hvad træner du i dag?'}</h2>
-    <div class="passes">
+  const dl = data.cycle.deloadWeek || 8;
+  app.innerHTML = `<section class="pad">
+    <div class="weekcard ${b}">
+      <div class="wk-head"><b>Uge ${w}</b><span>af ${data.cycle.length}</span><span class="wk-block">${BLOCK[b]}</span></div>
+      <div class="segs">${Array.from({ length: data.cycle.length }, (_, i) => `<i class="${i + 1 < w ? 'past' : i + 1 === w ? 'now' : ''} ${i + 1 === dl ? 'dl' : ''}"></i>`).join('')}</div>
+      ${b === 'deload' ? '<p class="wk-note">Deload: halve sæt og RPE maks 6.</p>' : w === dl - 1 ? '<p class="wk-note">Næste uge er deload.</p>' : ''}
+    </div>
+    ${a ? `<a class="resume" href="#/pas"><span>I gang</span><b>${esc(passById(a.passId)?.name)}</b><em>Fortsæt</em></a>` : ''}
+    <h2 class="h2">${a ? 'Skift pas' : 'Vælg dit pas'}</h2>
+    <div class="grid">
       ${data.program.passes.map(p => `
-        <button class="pass ${!a && todays === p ? 'today' : ''} ${a?.passId === p.id ? 'running' : ''}" data-act="start" data-pass="${p.id}">
-          <span class="letter">${esc(p.id)}</span>
-          <span><b>${esc(p.name)}</b><small>${p.exercises.length} øvelser${todays === p ? `, planlagt ${DAYS[p.weekday]}` : ''}</small></span>
+        <button class="tile ${!a && todays === p ? 'today' : ''} ${a?.passId === p.id ? 'running' : ''}" data-act="start" data-pass="${p.id}">
+          <span class="badge">${esc(p.id)}</span>
+          <b>${esc(p.name)}</b>
+          <small>${p.exercises.length} øvelser</small>
+          ${!a && todays === p ? '<span class="flag">I dag</span>' : ''}
         </button>`).join('')}
     </div>
-    <h2 class="h2">Seneste aktivitet</h2>
-    ${lastAct ? `<p>${esc(lastAct.type)}${lastAct.minutes ? `, ${lastAct.minutes} min` : ''}${lastAct.km ? `, ${kgTxt(lastAct.km)} km` : ''} <small class="muted">${fmtDate(lastAct.date)}</small></p>` : '<p class="muted">Ingen endnu.</p>'}
-    <a class="btn" href="#/aktivitet">Registrér aktivitet</a>
-    ${syncBox()}
+    <div class="foot">
+      <a href="#/aktivitet" class="footrow"><span>Seneste aktivitet</span><b>${lastAct ? `${esc(lastAct.type)}, ${fmtDate(lastAct.date)}` : 'Registrér en'}</b></a>
+      ${syncBox()}
+    </div>
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
@@ -157,32 +161,28 @@ function session() {
   const seed = entry.sets[n - 1] || last?.entry.sets[Math.min(n, last.entry.sets.length - 1)] || { kg: 0, reps: L.parseTarget(variant.text).repLo || 8 };
   const resting = rest && rest.exId === entry.exerciseId && rest.until > Date.now();
   const pz = ex.pause;
+  const isLast = idx === s.entries.length - 1;
 
   app.innerHTML = `
   <section class="ex">
-    <div class="topbar">
-      <button class="btn small ghost" data-act="cancel">Forkert pas</button>
-      ${p.warmup?.length ? '<a class="btn small ghost" href="#/opvarmning">Opvarmning</a>' : ''}
-    </div>
-    <div class="ex-top">
-      <span class="crumb">${esc(p.name)}, øvelse ${idx + 1} af ${s.entries.length}</span>
-      <span class="tag ${s.block === 'deload' ? 'blue' : ''}">Uge ${s.week}</span>
-    </div>
+    <header class="sbar">
+      <button class="iconbtn" data-act="cancel" aria-label="Forkert pas, fortryd">✕</button>
+      <div class="prog">${s.entries.map((e, i) => `<button class="${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''} ${e.skipped ? 'skip' : ''}" data-act="jump" data-i="${i}" aria-label="${esc(e.name)}"></button>`).join('')}</div>
+      <span class="wk ${s.block}">Uge ${s.week}</span>
+    </header>
+    <p class="kicker">${esc(p.name)}, øvelse ${idx + 1} af ${s.entries.length}</p>
     <h1 class="ex-name">${esc(entry.name)}</h1>
-    ${entry.swappedFrom ? `<p class="swap">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `: ${esc(entry.swapNote)}` : ''}</p>` : ''}
-    <p class="ex-target">${esc(variant.text)}${ex.restSec ? `<span>pause ${fmtRest(ex.restSec)}</span>` : '<span>superset, ingen pause</span>'}</p>
-    <dl class="ref">
-      <div><dt>Sidst</dt><dd>${last ? `${esc(L.fmtSets(last.entry.sets)) || esc(last.entry.note) || '–'} <small>${last.session.date ? fmtDate(last.session.date) : `uge ${last.session.week}`}</small>` : 'Ingen data'}</dd></div>
-      ${target ? `<div><dt>Coach</dt><dd>${esc(target.text)}${target.note ? ` <small>${esc(target.note)}</small>` : ''}</dd></div>` : ''}
-      ${sugg ? `<div><dt>Forslag</dt><dd>${esc(sugg)}</dd></div>` : ''}
-    </dl>
-    ${last?.entry.note ? `<p class="lastnote">Note sidst: ${esc(last.entry.note)}</p>` : ''}
+    ${entry.swappedFrom ? `<p class="swap">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `, ${esc(entry.swapNote)}` : ''}</p>` : ''}
+    <p class="ex-target">${esc(variant.text)}<span>${ex.restSec ? `${fmtRest(ex.restSec)} pause` : 'Superset, gå direkte videre'}</span></p>
 
-    <ol class="sets">
-      ${entry.sets.map((st, i) => `<li class="logged"><span class="sn">${i + 1}</span><span class="val">${kgTxt(st.kg)}<i>kg</i> × ${st.reps}</span>
-        <span class="pz ${entry.pauseDone[i] === true ? 'ok' : entry.pauseDone[i] === false ? 'no' : ''}" title="Pauseøvelse"></span>
-        <button class="x" data-act="delset" data-i="${i}" aria-label="Slet sæt ${i + 1}">×</button></li>`).join('')}
-    </ol>
+    <div class="lastcard">
+      <div><span>Sidst</span><b>${last ? esc(L.fmtSets(last.entry.sets) || last.entry.note || 'udført') : 'Første gang'}</b></div>
+      ${target ? `<div><span>Coach</span><b>${esc(target.text)}</b></div>` : ''}
+      ${sugg ? `<div><span>Forslag</span><b>${esc(sugg)}</b></div>` : ''}
+      ${last?.entry.note ? `<p>${esc(last.entry.note)}</p>` : ''}
+    </div>
+
+    ${n ? `<div class="setchips">${entry.sets.map((st, i) => `<button class="chip ${entry.pauseDone[i] === true ? 'pzok' : ''}" data-act="delset" data-i="${i}" aria-label="Sæt ${i + 1}, tryk for at slette">${kgTxt(st.kg)} × ${st.reps}</button>`).join('')}</div>` : ''}
 
     ${resting ? restPanel(pz) : `
     <div class="entry">
@@ -196,26 +196,26 @@ function session() {
     </div>
     ${pauseCard(pz, false)}`}
 
-    ${ex.notes ? `<p class="fixnote"><b>Dine noter</b>${esc(ex.notes)}</p>` : ''}
-    <details class="cue"><summary>Udførelse</summary><p>${esc(ex.cue || '')}</p>${ex.video ? `<a href="${esc(ex.video)}" target="_blank" rel="noopener">Video</a>` : ''}</details>
-
-    <label class="note">Note til i dag <small>gemmes i loggen, Claude læser den</small><textarea id="exnote" rows="2" placeholder="Fx for tungt, ondt i skulderen, ny maskine">${esc(entry.note)}</textarea></label>
-
-    <div class="row">
-      <button class="btn" data-act="swap">${entry.swappedFrom ? 'Ret udskiftning' : 'Lavede en anden øvelse'}</button>
-      <button class="btn" data-act="skipEx">${entry.skipped ? 'Fortryd spring over' : 'Spring over'}</button>
-    </div>
-    ${swapOpen ? `<div class="swapform form">
-      <label>Øvelse jeg lavede i stedet for ${esc(entry.swappedFrom || entry.name)}<input id="swapname" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Fx DB Bench Press"></label>
-      <label>Hvorfor <small>valgfrit</small><input id="swapwhy" value="${esc(entry.swapNote)}" placeholder="Fx bænken var optaget"></label>
-      <div class="row"><button class="btn primary" data-act="saveSwap">Gem</button>${entry.swappedFrom ? '<button class="btn" data-act="undoSwap">Fortryd</button>' : ''}</div>
-    </div>` : ''}
-    <nav class="exnav">
-      <button class="btn" data-act="move" data-d="-1" ${idx === 0 ? 'disabled' : ''}>Forrige</button>
-      ${idx < s.entries.length - 1 ? '<button class="btn primary" data-act="move" data-d="1">Næste øvelse</button>' : '<button class="btn primary" data-act="finish">Afslut pas</button>'}
-    </nav>
-    <div class="dots">${s.entries.map((e, i) => `<button class="dot ${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''} ${e.skipped ? 'skip' : ''}" data-act="jump" data-i="${i}" aria-label="${esc(e.name)}"></button>`).join('')}</div>
-  </section>`;
+    <details class="more" ${swapOpen ? 'open' : ''}><summary>Mere</summary>
+      ${ex.notes ? `<p class="fixnote"><span>Dine faste noter</span>${esc(ex.notes)}</p>` : ''}
+      ${ex.cue ? `<p class="cuetext">${esc(ex.cue)}${ex.video ? ` <a href="${esc(ex.video)}" target="_blank" rel="noopener">Se video</a>` : ''}</p>` : ''}
+      <label class="note">Note til i dag <small>Claude læser den</small><textarea id="exnote" rows="2" placeholder="Fx tungt i dag, ondt i skulderen">${esc(entry.note)}</textarea></label>
+      <div class="row">
+        <button class="btn" data-act="swap">${entry.swappedFrom ? 'Ret udskiftning' : 'Lavede en anden øvelse'}</button>
+        <button class="btn" data-act="skipEx">${entry.skipped ? 'Fortryd spring over' : 'Spring over'}</button>
+      </div>
+      ${swapOpen ? `<div class="swapform form">
+        <label>Øvelse jeg lavede i stedet<input id="swapname" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Fx DB Bench Press"></label>
+        <label>Hvorfor <small>valgfrit</small><input id="swapwhy" value="${esc(entry.swapNote)}" placeholder="Fx bænken var optaget"></label>
+        <div class="row"><button class="btn primary" data-act="saveSwap">Gem</button>${entry.swappedFrom ? '<button class="btn" data-act="undoSwap">Fortryd</button>' : ''}</div>
+      </div>` : ''}
+      ${p.warmup?.length ? '<a class="btn wide" href="#/opvarmning">Vis opvarmning</a>' : ''}
+    </details>
+  </section>
+  <nav class="exbar">
+    <button class="btn" data-act="move" data-d="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Forrige øvelse">‹</button>
+    ${isLast ? '<button class="btn primary" data-act="finish">Afslut pas</button>' : `<button class="btn primary" data-act="move" data-d="1">Næste: ${esc(s.entries[idx + 1].name)}</button>`}
+  </nav>`;
 
   $('#exnote').addEventListener('change', (e) => { entry.note = e.target.value; upsert('sessions', s); });
   if (resting) startTick();
