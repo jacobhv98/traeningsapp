@@ -174,3 +174,7 @@ a.pass { text-decoration: none; }
 .fixnote { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; border: 1.5px dashed var(--edge); }
 .fixnote b { display: block; color: var(--dust); font-size: 14px; }
 .note small { display: inline; }
+.topbar { display: flex; justify-content: space-between; margin: -4px -6px 8px; }
+.topbar .btn { min-height: 40px; color: var(--dust); border-color: transparent; }
+.pass.running { border-color: var(--green); }
+.swapform { margin-top: 12px; padding: 12px; border: 1.5px solid var(--edge); border-radius: 12px; }

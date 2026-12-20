@@ -51,14 +51,14 @@ function home() {
     <div class="week-meta"><b>Uge ${w}</b><span>${BLOCK[b]}</span>${b === 'deload' ? '<span class="tag blue">Deload: halve sæt, RPE maks 6</span>' : ''}</div>
   </section>
   <section class="pad">
-    ${a ? `<a class="btn primary wide" href="#/pas">Fortsæt pas ${esc(a.passId)}: ${esc(passById(a.passId)?.name)}</a>` : ''}
-    <h2 class="h2">${todays ? `I dag er det ${DAYS[dow]}` : 'Vælg et pas'}</h2>
+    ${a ? `<a class="btn primary wide" href="#/pas">Fortsæt ${esc(passById(a.passId)?.name)} (pas ${esc(a.passId)})</a>` : ''}
+    <h2 class="h2">${a ? 'Eller skift til et andet pas' : 'Hvad træner du i dag?'}</h2>
     <div class="passes">
       ${data.program.passes.map(p => `
-        <a class="pass ${todays === p ? 'today' : ''}" href="#/program/${p.id}">
+        <button class="pass ${!a && todays === p ? 'today' : ''} ${a?.passId === p.id ? 'running' : ''}" data-act="start" data-pass="${p.id}">
           <span class="letter">${esc(p.id)}</span>
-          <span><b>${esc(p.name)}</b><small>${DAYS[p.weekday]}, ${p.exercises.length} øvelser</small></span>
-        </a>`).join('')}
+          <span><b>${esc(p.name)}</b><small>${p.exercises.length} øvelser${todays === p ? `, planlagt ${DAYS[p.weekday]}` : ''}</small></span>
+        </button>`).join('')}
     </div>
     <h2 class="h2">Seneste aktivitet</h2>
     ${lastAct ? `<p>${esc(lastAct.type)}${lastAct.minutes ? `, ${lastAct.minutes} min` : ''}${lastAct.km ? `, ${kgTxt(lastAct.km)} km` : ''} <small class="muted">${fmtDate(lastAct.date)}</small></p>` : '<p class="muted">Ingen endnu.</p>'}
@@ -102,15 +102,27 @@ acts.sync = async (_, el) => {
   try { await sync(); toast('Synket'); } catch (e) { toast(e.message, true); }
   render();
 };
+// Tryk på et pas = start det med det samme. Er et andet pas i gang, kan det kasseres (forkert valg).
 acts.start = ({ pass }) => {
-  const p = passById(pass);
+  const p = passById(pass), a = active();
+  if (a && a.passId === pass) return go('#/pas');
+  if (a && !discard(a, `Du har pas ${a.passId} i gang. Skift til ${p.name}?`)) return;
   const s = {
     id: L.uid(), date: L.today(), passId: p.id, week: week(), block: block(), status: 'active', cursor: 0, warmupDone: [],
     entries: p.exercises.map(e => ({ exerciseId: e.id, name: e.name, sets: [], pauseDone: [], note: '' })), note: '',
   };
   upsert('sessions', s);
-  go(p.warmup?.length ? `#/opvarmning` : '#/pas');
+  go('#/pas');
 };
+// Kassér et pas i gang. Er der logget sæt, nævnes det, så intet forsvinder ved et uheld.
+function discard(s, question) {
+  const logged = s.entries.reduce((n, e) => n + e.sets.length, 0);
+  if (!confirm(`${question}${logged ? `\n\n${logged} loggede sæt i pas ${s.passId} slettes.` : ''}`)) return false;
+  s.deleted = true; s.status = 'cancelled'; upsert('sessions', s);
+  rest = null; localStorage.removeItem('traening.rest');
+  return true;
+}
+acts.cancel = () => { const s = active(); if (discard(s, `Fortryd pas ${s.passId}: ${passById(s.passId)?.name}?`)) { toast('Passet er fortrudt'); go('#/'); } };
 
 // ---------------- Opvarmning ----------------
 function warmup() {
@@ -148,8 +160,12 @@ function session() {
 
   app.innerHTML = `
   <section class="ex">
+    <div class="topbar">
+      <button class="btn small ghost" data-act="cancel">Forkert pas</button>
+      ${p.warmup?.length ? '<a class="btn small ghost" href="#/opvarmning">Opvarmning</a>' : ''}
+    </div>
     <div class="ex-top">
-      <span class="crumb">Pas ${esc(p.id)} · øvelse ${idx + 1} af ${s.entries.length}</span>
+      <span class="crumb">${esc(p.name)}, øvelse ${idx + 1} af ${s.entries.length}</span>
       <span class="tag ${s.block === 'deload' ? 'blue' : ''}">Uge ${s.week}</span>
     </div>
     <h1 class="ex-name">${esc(entry.name)}</h1>
@@ -186,9 +202,14 @@ function session() {
     <label class="note">Note til i dag <small>gemmes i loggen, Claude læser den</small><textarea id="exnote" rows="2" placeholder="Fx for tungt, ondt i skulderen, ny maskine">${esc(entry.note)}</textarea></label>
 
     <div class="row">
-      <button class="btn" data-act="swap">Udskift øvelse</button>
+      <button class="btn" data-act="swap">${entry.swappedFrom ? 'Ret udskiftning' : 'Lavede en anden øvelse'}</button>
       <button class="btn" data-act="skipEx">${entry.skipped ? 'Fortryd spring over' : 'Spring over'}</button>
     </div>
+    ${swapOpen ? `<div class="swapform form">
+      <label>Øvelse jeg lavede i stedet for ${esc(entry.swappedFrom || entry.name)}<input id="swapname" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Fx DB Bench Press"></label>
+      <label>Hvorfor <small>valgfrit</small><input id="swapwhy" value="${esc(entry.swapNote)}" placeholder="Fx bænken var optaget"></label>
+      <div class="row"><button class="btn primary" data-act="saveSwap">Gem</button>${entry.swappedFrom ? '<button class="btn" data-act="undoSwap">Fortryd</button>' : ''}</div>
+    </div>` : ''}
     <nav class="exnav">
       <button class="btn" data-act="move" data-d="-1" ${idx === 0 ? 'disabled' : ''}>Forrige</button>
       ${idx < s.entries.length - 1 ? '<button class="btn primary" data-act="move" data-d="1">Næste øvelse</button>' : '<button class="btn primary" data-act="finish">Afslut pas</button>'}
@@ -256,7 +277,7 @@ acts.pz = ({ v }) => {
   toast(v === '1' ? 'Pauseøvelse udført' : 'Sprunget over');
   render();
 };
-acts.endrest = () => { rest = null; localStorage.removeItem('traening.rest'); render(); };
+acts.endrest = () => { swapOpen = false; rest = null; localStorage.removeItem('traening.rest'); render(); };
 acts.delset = ({ i }) => {
   const s = active(), entry = s.entries[s.cursor || 0];
   if (!confirm(`Slet sæt ${+i + 1}?`)) return;
@@ -266,18 +287,19 @@ acts.delset = ({ i }) => {
 acts.move = ({ d }) => { const s = active(); s.cursor = Math.max(0, Math.min(s.entries.length - 1, (s.cursor || 0) + +d)); upsert('sessions', s); acts.endrest(); };
 acts.jump = ({ i }) => { const s = active(); s.cursor = +i; upsert('sessions', s); acts.endrest(); };
 acts.skipEx = () => { const s = active(), e = s.entries[s.cursor || 0]; e.skipped = e.skipped ? undefined : true; upsert('sessions', s); render(); };
-acts.swap = () => {
+// Udskift: lille felt i passet. Gælder kun i dag; fast ændring sker under Program.
+let swapOpen = false;
+acts.swap = () => { swapOpen = !swapOpen; render(); setTimeout(() => $('#swapname')?.focus(), 50); };
+acts.saveSwap = () => {
   const s = active(), e = s.entries[s.cursor || 0];
-  const name = prompt('Hvilken øvelse laver du i stedet?', ''); if (!name) return;
-  const why = prompt('Hvorfor? (fx optaget maskine, smerte)', '') || '';
-  e.swappedFrom = e.swappedFrom || e.name; e.name = name.trim(); e.swapNote = why.trim();
-  upsert('sessions', s);
-  const ex = exById(e.exerciseId);
-  if (ex && confirm(`Skal ${e.name} erstatte ${ex.name} i programmet fremover?\nOK = fast udskiftning. Annullér = kun i dag.`)) {
-    (ex.replaced ||= []).push({ from: ex.name, date: L.today(), note: e.swapNote });
-    ex.name = e.name; saveProgram(); toast('Programmet er opdateret');
-  }
-  render();
+  const name = $('#swapname').value.trim(); if (!name) return toast('Skriv hvilken øvelse du lavede', true);
+  e.swappedFrom = e.swappedFrom || e.name; e.name = name; e.swapNote = $('#swapwhy').value.trim();
+  swapOpen = false; upsert('sessions', s); toast('Udskiftning gemt'); render();
+};
+acts.undoSwap = () => {
+  const s = active(), e = s.entries[s.cursor || 0];
+  e.name = e.swappedFrom; delete e.swappedFrom; delete e.swapNote;
+  swapOpen = false; upsert('sessions', s); render();
 };
 acts.finish = () => {
   const s = active();
