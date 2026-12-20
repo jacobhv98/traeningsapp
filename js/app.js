@@ -51,31 +51,34 @@ app.addEventListener('click', (ev) => {
 // ---------------- Hjem ----------------
 function home() {
   const w = week(), b = block(), a = active();
-  const dow = new Date().getDay();
-  const todays = data.program.passes.find(p => p.weekday === dow);
-  const lastAct = data.activities.filter(x => !x.deleted).sort((x, y) => y.date.localeCompare(x.date))[0];
   if (!data.program.passes.length) return onboarding();
-  const lastDone = (pid) => data.sessions.filter(s => s.passId === pid && s.status === 'done' && !s.deleted && s.date).sort((x, y) => y.date.localeCompare(x.date))[0];
+  // Ingen faste dage: du vælger selv. Et pas er grønt, når det er gennemført i denne uge (mandag til søndag).
+  const t = new Date(L.today() + 'T00:00:00'); t.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+  const weekStart = t.toLocaleDateString('sv-SE');
+  const doneIn = (pid) => data.sessions.filter(s => s.passId === pid && s.status === 'done' && !s.deleted && s.date && s.date >= weekStart).sort((x, y) => y.date.localeCompare(x.date))[0];
+  const lastAct = data.activities.filter(x => !x.deleted).sort((x, y) => y.date.localeCompare(x.date))[0];
+  const passes = data.program.passes;
+  const undone = passes.filter(p => !doneIn(p.id));
+  const allDone = !a && undone.length === 0;
+  const hero = a ? passById(a.passId) : undone[0];
+  const rowsOf = allDone ? passes : passes.filter(p => p !== hero);
+  const dl = data.cycle.deloadWeek || 8;
+  const peek = hero ? hero.exercises.slice(0, 4).map(e => `<li>${esc(e.name)}</li>`).join('') + (hero.exercises.length > 4 ? `<li class="more">+ ${hero.exercises.length - 4} øvelser</li>` : '') : '';
   app.innerHTML = `<section class="pad">
-    <header class="large">
-      <h1>Træning</h1>
-      <p class="sub">Uge ${w} af ${data.cycle.length}<span class="pill ${b}">${BLOCK[b]}</span></p>
-    </header>
-    ${a ? `<a class="resume" href="#/pas">${icon('play')}<span><b>Fortsæt ${esc(passById(a.passId)?.name)}</b><small>${a.entries.filter(e => e.sets.length).length} af ${a.entries.length} øvelser i gang</small></span>${icon('chev')}</a>` : ''}
-    <h2 class="h2">${a ? 'Skift pas' : 'Start et pas'}</h2>
-    <ul class="group">
-      ${data.program.passes.map(p => { const ld = lastDone(p.id); return `
-        <li><button class="cell" data-act="start" data-pass="${p.id}">
-          <span class="sq c${'ABCDEFGH'.indexOf(p.id) % 4}">${esc(p.id)}</span>
-          <span class="cell-main"><b>${esc(p.name)}</b><small>${p.exercises.length} øvelser${ld ? `, sidst ${fmtDate(ld.date)}` : ''}</small></span>
-          ${a?.passId === p.id ? '<span class="tag on">I gang</span>' : !a && todays === p ? '<span class="tag">I dag</span>' : ''}
-          ${icon('chev')}
-        </button></li>`; }).join('')}
-    </ul>
-    <h2 class="h2">Aktivitet</h2>
-    <ul class="group">
-      <li><a class="cell" href="#/aktivitet"><span class="sq c3">${icon('pulse')}</span><span class="cell-main"><b>${lastAct ? esc(lastAct.type) : 'Registrér aktivitet'}</b><small>${lastAct ? `${fmtDate(lastAct.date)}${lastAct.minutes ? `, ${lastAct.minutes} min` : ''}` : 'Løb, fodbold, gåtur'}</small></span>${icon('chev')}</a></li>
-    </ul>
+    <header class="hd"><h1>Uge ${w}<small>af ${data.cycle.length}</small></h1><span class="pill ${b}">${BLOCK[b]}</span></header>
+    <div class="weeks" aria-label="Uge ${w} af ${data.cycle.length}">${Array.from({ length: data.cycle.length }, (_, i) => `<i class="${i + 1 < w ? 'past' : i + 1 === w ? 'now' : ''} ${i + 1 === dl ? 'dl' : ''}"></i>`).join('')}</div>
+    ${allDone ? `<article class="hero ok"><span class="lab">Denne uge</span><h2>Alle pas er færdige</h2><p class="okp">${passes.length} af ${passes.length} gennemført. Godt arbejde.</p></article>` : `
+    <article class="hero">
+      <span class="lab">${a ? 'I gang' : 'Næste pas'}</span>
+      <h2>${esc(hero.name)}</h2>
+      <ul class="peek">${peek}</ul>
+      ${a ? '<a class="go" href="#/pas">Fortsæt passet</a>' : `<button class="go" data-act="start" data-pass="${hero.id}">Start pas</button>`}
+    </article>`}
+    <h3 class="h3">${allDone ? 'Vælg et pas til ekstra træning' : 'Vælg selv et andet pas'}<span class="cnt">${passes.length - undone.length} af ${passes.length} færdige</span></h3>
+    <div class="rows">
+      ${rowsOf.map(p => { const d = doneIn(p.id); return `<button class="rw ${d ? 'ok' : ''}" data-act="start" data-pass="${p.id}"><span class="ltr">${esc(p.id)}</span><span class="rw-main"><b>${esc(p.name)}</b><small>${d ? `Gennemført ${fmtDate(d.date)}` : `${p.exercises.length} øvelser`}</small></span>${d ? `<span class="okmark">${icon('check')}</span>` : icon('chev')}</button>`; }).join('')}
+      <a class="rw" href="#/aktivitet"><span class="ltr act">${icon('pulse')}</span><span class="rw-main"><b>${lastAct ? esc(lastAct.type) : 'Registrér aktivitet'}</b><small>${lastAct ? fmtDate(lastAct.date) + (lastAct.minutes ? `, ${lastAct.minutes} min` : '') : 'Løb, fodbold, gåtur'}</small></span>${icon('chev')}</a>
+    </div>
     ${syncBox()}
   </section>`;
 }
@@ -174,38 +177,42 @@ function session() {
   const seed = (i) => entry.draft[i] || entry.sets[i - 1] || prev[i] || prev[prev.length - 1] || { kg: '', reps: tgt.repLo || '' };
 
   app.innerHTML = `
-  <header class="navbar">
+  <header class="top">
     <button class="nb-icon" data-act="cancel" aria-label="Forkert pas, fortryd">${icon('x')}</button>
-    <div class="nb-title"><b>${esc(p.name)}</b><small>${idx + 1} af ${s.entries.length}${s.block === 'deload' ? ', deload' : ''}</small></div>
+    <span>${esc(p.name)}, ${idx + 1} af ${s.entries.length}${s.block === 'deload' ? ', deload' : ''}</span>
     <button class="nb-icon" data-act="openMore" aria-label="Flere valg">${icon('dots')}</button>
   </header>
-  <div class="prog" role="tablist">${s.entries.map((e, i) => `<button class="${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''} ${e.skipped ? 'skip' : ''}" data-act="jump" data-i="${i}" aria-label="${esc(e.name)}"></button>`).join('')}</div>
+  <div class="prog">${s.entries.map((e, i) => `<button class="${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''} ${e.skipped ? 'skip' : ''}" data-act="jump" data-i="${i}" aria-label="${esc(e.name)}"></button>`).join('')}</div>
 
   <section class="ex">
     <h1 class="ex-name">${esc(entry.name)}</h1>
     <p class="ex-sub">${esc(variant.text)}${ex.restSec ? `, ${fmtRest(ex.restSec)} pause` : ', superset'}</p>
     ${entry.swappedFrom ? `<p class="note-line amber">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `: ${esc(entry.swapNote)}` : ''}</p>` : ''}
-    ${target ? `<p class="note-line blue">Coach: ${esc(target.text)}</p>` : ''}
-    ${sugg ? `<p class="note-line blue">Forslag: ${esc(sugg)}</p>` : ''}
+    ${target ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
+    ${sugg ? `<p class="note-line acc">Forslag: ${esc(sugg)}</p>` : ''}
     ${ex.notes ? `<p class="note-line">${esc(ex.notes)}</p>` : ''}
     ${entry.skipped ? '<p class="note-line red">Sprunget over i dag</p>' : ''}
 
-    <div class="sets" role="table" aria-label="Sæt">
-      <div class="sets-head" role="row"><span>Sæt</span><span>Forrige</span><span>kg</span><span>Reps</span><span></span></div>
+    <div class="big">
       ${Array.from({ length: nRows }, (_, i) => {
         const done = i < entry.sets.length, v = done ? entry.sets[i] : seed(i), pv = prev[i];
-        const active1 = i === entry.sets.length;
-        return `<div class="set ${done ? 'done' : ''} ${active1 ? 'next' : ''}" role="row">
-          <span class="sn">${i + 1}</span>
-          <span class="pv">${pv ? `${kgTxt(pv.kg)} × ${pv.reps}` : '–'}</span>
-          <input class="num" inputmode="decimal" data-row="${i}" data-f="kg" value="${v.kg === '' || v.kg == null ? '' : kgTxt(v.kg)}" placeholder="${pv ? kgTxt(pv.kg) : 'kg'}" aria-label="Kg sæt ${i + 1}" ${done ? 'readonly' : ''}>
-          <input class="num" inputmode="numeric" data-row="${i}" data-f="reps" value="${v.reps ?? ''}" placeholder="${pv?.reps ?? tgt.repLo ?? ''}" aria-label="Reps sæt ${i + 1}" ${done ? 'readonly' : ''}>
-          <button class="chk" data-act="${done ? 'undo' : 'done'}" data-i="${i}" ${!done && !active1 ? 'disabled' : ''} aria-label="${done ? 'Fortryd' : 'Udfør'} sæt ${i + 1}">${icon('check')}</button>
+        const nx = i === entry.sets.length;
+        return `<div class="sr ${done ? 'd' : ''} ${nx ? 'nx' : ''}">
+          <span class="n">${i + 1}</span>
+          <div class="mid">
+            <div class="nums">
+              <input class="inp kg" inputmode="decimal" data-row="${i}" data-f="kg" value="${v.kg === '' || v.kg == null ? '' : kgTxt(v.kg)}" placeholder="${pv ? kgTxt(pv.kg) : '0'}" aria-label="Kg, sæt ${i + 1}" ${done ? 'readonly' : ''}><span class="u">kg</span>
+              <span class="x">×</span>
+              <input class="inp rp" inputmode="numeric" data-row="${i}" data-f="reps" value="${v.reps ?? ''}" placeholder="${pv?.reps ?? tgt.repLo ?? ''}" aria-label="Reps, sæt ${i + 1}" ${done ? 'readonly' : ''}><span class="u">reps</span>
+            </div>
+            <span class="pv">${pv ? `Forrige ${kgTxt(pv.kg)} × ${pv.reps}` : 'Ingen tidligere'}</span>
+          </div>
+          <button class="ck" data-act="${done ? 'undo' : 'done'}" data-i="${i}" ${!done && !nx ? 'disabled' : ''} aria-label="${done ? 'Fortryd' : 'Udfør'} sæt ${i + 1}">${icon('check')}</button>
         </div>`; }).join('')}
       <button class="addset" data-act="addset">${icon('plus')} Tilføj sæt</button>
     </div>
 
-    ${pz ? `<div class="pz ${pz.kind} ${resting ? 'live' : ''}">
+    ${pz ? `<div class="pz ${pz.kind}">
       <span class="pz-ic">${icon(pz.kind === 'skulder' ? 'shield' : 'move')}</span>
       <span class="pz-main"><small>${pz.kind === 'skulder' ? 'Skulder i pausen' : 'Mobilitet i pausen'}</small><b>${esc(pz.name)}</b><span>${esc(pz.dose)}</span></span>
       ${pz.link ? `<a class="pz-link" href="${esc(pz.link)}" target="_blank" rel="noopener" aria-label="Se øvelsen">${icon('video')}</a>` : ''}
@@ -231,7 +238,7 @@ function session() {
 
   ${resting ? `<div class="restbar">
     <div class="rb-clock"><small>Pause</small><b id="clock">${clockText()}</b></div>
-    ${pz ? `<button class="btn tonal" data-act="pz" data-v="1">${icon('check')} Udført</button>` : ''}
+    ${pz ? `<button class="btn tonal" data-act="pz" data-v="1">Udført</button>` : ''}
     <button class="btn ghost" data-act="endrest">Spring over</button>
   </div>` : ''}
   <nav class="exbar">
@@ -418,11 +425,10 @@ function passEditor(passId) {
       <span>${esc((e.variants[b] || e.variants.std).text)}</span>${e.pause ? `<span class="pzline ${e.pause.kind}">Pause: ${esc(e.pause.name)}</span>` : ''}${e.notes ? `<span class="muted">Note: ${esc(e.notes)}</span>` : ''}</a>
       <span class="ctl"><button data-act="mv" data-p="${p.id}" data-i="${i}" data-d="-1" aria-label="Flyt op">↑</button><button data-act="mv" data-p="${p.id}" data-i="${i}" data-d="1" aria-label="Flyt ned">↓</button></span></li>`).join('')}</ol>
     <button class="btn wide" data-act="addex" data-p="${p.id}">Tilføj øvelse</button>
-    <details class="cue"><summary>Ret pas, ugedag og opvarmning</summary>
+    <details class="cue"><summary>Ret pas og opvarmning</summary>
     <form id="pf" class="form">
       <label>Navn<input name="name" value="${esc(p.name)}"></label>
       <label>Beskrivelse<input name="focus" value="${esc(p.focus)}"></label>
-      <label>Ugedag<select name="weekday">${DAYS.map((d, i) => `<option value="${i}" ${i === p.weekday ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
       <label>Opvarmning <small>én pr. linje: øvelse | dosis</small><textarea name="warmup" rows="5">${esc(p.warmup.map(w => `${w.step} | ${w.dose}`).join('\n'))}</textarea></label>
       <button class="btn primary wide">Gem pas</button>
     </form>
@@ -430,7 +436,7 @@ function passEditor(passId) {
   $('#pf').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
-    p.name = f.name.trim(); p.focus = f.focus.trim(); p.weekday = +f.weekday;
+    p.name = f.name.trim(); p.focus = f.focus.trim();
     p.warmup = f.warmup.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [step, dose = ''] = l.split('|').map(x => x.trim()); return { step, dose }; });
     saveProgram(); toast('Pas gemt'); render();
   });
