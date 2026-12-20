@@ -164,3 +164,13 @@ legend { color: var(--green); font-weight: 600; padding: 0 6px; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 #toast.err { background: var(--red); color: var(--chalk); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* v2: pas-side, opsætning, faste noter */
+a.pass { text-decoration: none; }
+.steps { padding-left: 22px; display: grid; gap: 18px; }
+.steps small { margin-top: 8px; line-height: 1.5; }
+.pzline { color: var(--green); font-size: 14px; }
+.pzline.skulder { color: var(--yellow); }
+.fixnote { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; border: 1.5px dashed var(--edge); }
+.fixnote b { display: block; color: var(--dust); font-size: 14px; }
+.note small { display: inline; }

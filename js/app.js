@@ -44,12 +44,7 @@ function home() {
   const dow = new Date().getDay();
   const todays = data.program.passes.find(p => p.weekday === dow);
   const lastAct = data.activities.filter(x => !x.deleted).sort((x, y) => y.date.localeCompare(x.date))[0];
-  if (!data.program.passes.length) {
-    app.innerHTML = `<section class="pad"><h1 class="display">Træning</h1>
-      <p class="lead">Der er intet program endnu. Indsæt dit GitHub-token, så henter appen programmet.</p>
-      <a class="btn primary" href="#/indstillinger">Åbn indstillinger</a></section>`;
-    return;
-  }
+  if (!data.program.passes.length) return onboarding();
   app.innerHTML = `
   <section class="week ${b}">
     <div class="week-num"><span class="big">${w}</span><span class="of">af ${data.cycle.length}</span></div>
@@ -60,16 +55,39 @@ function home() {
     <h2 class="h2">${todays ? `I dag er det ${DAYS[dow]}` : 'Vælg et pas'}</h2>
     <div class="passes">
       ${data.program.passes.map(p => `
-        <button class="pass ${todays === p ? 'today' : ''}" data-act="start" data-pass="${p.id}" ${a ? 'disabled' : ''}>
+        <a class="pass ${todays === p ? 'today' : ''}" href="#/program/${p.id}">
           <span class="letter">${esc(p.id)}</span>
           <span><b>${esc(p.name)}</b><small>${DAYS[p.weekday]}, ${p.exercises.length} øvelser</small></span>
-        </button>`).join('')}
+        </a>`).join('')}
     </div>
     <h2 class="h2">Seneste aktivitet</h2>
     ${lastAct ? `<p>${esc(lastAct.type)}${lastAct.minutes ? `, ${lastAct.minutes} min` : ''}${lastAct.km ? `, ${kgTxt(lastAct.km)} km` : ''} <small class="muted">${fmtDate(lastAct.date)}</small></p>` : '<p class="muted">Ingen endnu.</p>'}
     <a class="btn" href="#/aktivitet">Registrér aktivitet</a>
     ${syncBox()}
   </section>`;
+}
+// Første gang: forbind til det private data-repo. Programmet hentes derfra.
+function onboarding() {
+  const url = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
+  app.innerHTML = `<section class="pad"><h1 class="display">Forbind din træning</h1>
+    <p class="lead">Dit program og dine logs ligger privat på din GitHub. Det skal kun gøres én gang.</p>
+    <ol class="steps">
+      <li><a class="btn wide" href="${url}" target="_blank" rel="noopener">Opret token på GitHub</a>
+        <small>Vælg <b>Only select repositories</b> og <b>traening-data</b>. Contents skal stå på <b>Read and write</b>. Tryk <b>Generate token</b> og kopiér det.</small></li>
+      <li><form id="tf" class="form"><label>Indsæt token<input name="token" type="password" autocomplete="off" required placeholder="github_pat_…"></label>
+        <button class="btn primary wide">Forbind og hent mit program</button></form></li>
+    </ol></section>`;
+  $('#tf').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    cfg.token = new FormData(ev.target).get('token').trim(); saveCfg();
+    try { await sync(); toast('Program hentet'); } catch (e) { toast(e.message, true); }
+    render();
+  });
+}
+// Synk i baggrunden efter vigtige handlinger. Fejler stille (fx offline) og prøves igen næste gang.
+async function autoSync() {
+  if (!cfg.token || !navigator.onLine) return;
+  try { await sync(); } catch { /* prøves igen ved næste handling eller opstart */ }
 }
 function syncBox() {
   return `<div class="syncbox">
@@ -162,9 +180,10 @@ function session() {
     </div>
     ${pauseCard(pz, false)}`}
 
+    ${ex.notes ? `<p class="fixnote"><b>Dine noter</b>${esc(ex.notes)}</p>` : ''}
     <details class="cue"><summary>Udførelse</summary><p>${esc(ex.cue || '')}</p>${ex.video ? `<a href="${esc(ex.video)}" target="_blank" rel="noopener">Video</a>` : ''}</details>
 
-    <label class="note">Note til øvelsen<textarea id="exnote" rows="2" placeholder="Fx for tungt, ondt i skulderen, ny maskine">${esc(entry.note)}</textarea></label>
+    <label class="note">Note til i dag <small>gemmes i loggen, Claude læser den</small><textarea id="exnote" rows="2" placeholder="Fx for tungt, ondt i skulderen, ny maskine">${esc(entry.note)}</textarea></label>
 
     <div class="row">
       <button class="btn" data-act="swap">Udskift øvelse</button>
@@ -252,14 +271,20 @@ acts.swap = () => {
   const name = prompt('Hvilken øvelse laver du i stedet?', ''); if (!name) return;
   const why = prompt('Hvorfor? (fx optaget maskine, smerte)', '') || '';
   e.swappedFrom = e.swappedFrom || e.name; e.name = name.trim(); e.swapNote = why.trim();
-  upsert('sessions', s); render();
+  upsert('sessions', s);
+  const ex = exById(e.exerciseId);
+  if (ex && confirm(`Skal ${e.name} erstatte ${ex.name} i programmet fremover?\nOK = fast udskiftning. Annullér = kun i dag.`)) {
+    (ex.replaced ||= []).push({ from: ex.name, date: L.today(), note: e.swapNote });
+    ex.name = e.name; saveProgram(); toast('Programmet er opdateret');
+  }
+  render();
 };
 acts.finish = () => {
   const s = active();
   const done = s.entries.filter(e => e.sets.length).length;
   if (!confirm(`Afslut pas ${s.passId}? ${done} af ${s.entries.length} øvelser har sæt.`)) return;
   s.status = 'done'; s.finishedAt = L.now(); upsert('sessions', s);
-  acts.endrest(); toast('Pas gemt'); go('#/');
+  acts.endrest(); toast('Pas gemt'); go('#/'); autoSync().then(render);
 };
 
 // ---------------- Historik ----------------
@@ -328,41 +353,63 @@ function activity() {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
     upsert('activities', { id: L.uid(), date: f.date, type: f.type.trim(), minutes: +f.minutes || null, km: parseFloat(String(f.km).replace(',', '.')) || null, note: f.note.trim() });
-    toast('Aktivitet gemt'); render();
+    toast('Aktivitet gemt'); render(); autoSync().then(render);
   });
 }
 acts.delact = ({ id }) => { const a = data.activities.find(x => x.id === id); if (confirm(`Slet ${a.type}?`)) { a.deleted = true; upsert('activities', a); render(); } };
 
 // ---------------- Program-editor ----------------
-const saveProgram = () => { touch(data.program); save(); };
+const saveProgram = () => { touch(data.program); save(); autoSync(); };
 function programView(passId, exId) {
   if (passId && exId) return exerciseEditor(passId, exId);
   if (passId) return passEditor(passId);
+  if (!data.program.passes.length) return onboarding();
   app.innerHTML = `<section class="pad"><h1 class="display">Program</h1>
-    <ul class="list">${data.program.passes.map(p => `<li><a href="#/program/${p.id}"><b>Pas ${esc(p.id)}: ${esc(p.name)}</b><span>${DAYS[p.weekday]}, ${p.exercises.length} øvelser</span></a></li>`).join('')}</ul>
-    <a class="btn" href="#/indstillinger">Uge, blok og synk</a></section>`;
+    <div class="passes">${data.program.passes.map(p => `<a class="pass" href="#/program/${p.id}"><span class="letter">${esc(p.id)}</span>
+      <span><b>${esc(p.name)}</b><small>${DAYS[p.weekday]}, ${p.exercises.length} øvelser</small></span></a>`).join('')}</div>
+    <button class="btn wide" data-act="addpass">Tilføj pas</button>
+    <a class="btn wide" href="#/indstillinger">Uge, blok og synk</a></section>`;
 }
+// Pas-siden: se hele passet, start det, og ret alt.
 function passEditor(passId) {
   const p = passById(passId); if (!p) return go('#/program');
+  const a = active(), b = block();
   app.innerHTML = `<section class="pad"><a class="crumb" href="#/program">Program</a>
+    <h1 class="display">Pas ${esc(p.id)}: ${esc(p.name)}</h1>
+    ${p.focus ? `<p class="lead">${esc(p.focus)}</p>` : ''}
+    ${a ? `<a class="btn primary wide" href="#/pas">${a.passId === p.id ? 'Fortsæt passet' : `Pas ${esc(a.passId)} er i gang. Fortsæt det`}</a>`
+        : `<button class="btn primary wide" data-act="start" data-pass="${p.id}">Start pas ${esc(p.id)} nu</button>`}
+    <p class="muted">Uge ${week()}, ${BLOCK[b].toLowerCase()}. Tryk på en øvelse for at rette den.</p>
+    <ol class="list edit">${p.exercises.map((e, i) => `<li><a href="#/program/${p.id}/${e.id}"><b>${esc(e.name)}</b>
+      <span>${esc((e.variants[b] || e.variants.std).text)}</span>${e.pause ? `<span class="pzline ${e.pause.kind}">Pause: ${esc(e.pause.name)}</span>` : ''}${e.notes ? `<span class="muted">Note: ${esc(e.notes)}</span>` : ''}</a>
+      <span class="ctl"><button data-act="mv" data-p="${p.id}" data-i="${i}" data-d="-1" aria-label="Flyt op">↑</button><button data-act="mv" data-p="${p.id}" data-i="${i}" data-d="1" aria-label="Flyt ned">↓</button></span></li>`).join('')}</ol>
+    <button class="btn wide" data-act="addex" data-p="${p.id}">Tilføj øvelse</button>
+    <details class="cue"><summary>Ret pas, ugedag og opvarmning</summary>
     <form id="pf" class="form">
       <label>Navn<input name="name" value="${esc(p.name)}"></label>
+      <label>Beskrivelse<input name="focus" value="${esc(p.focus)}"></label>
       <label>Ugedag<select name="weekday">${DAYS.map((d, i) => `<option value="${i}" ${i === p.weekday ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
       <label>Opvarmning <small>én pr. linje: øvelse | dosis</small><textarea name="warmup" rows="5">${esc(p.warmup.map(w => `${w.step} | ${w.dose}`).join('\n'))}</textarea></label>
       <button class="btn primary wide">Gem pas</button>
     </form>
-    <h2 class="h2">Øvelser</h2>
-    <ol class="list edit">${p.exercises.map((e, i) => `<li><a href="#/program/${p.id}/${e.id}"><b>${esc(e.name)}</b><span>${esc(e.variants.std.text)}</span></a>
-      <span class="ctl"><button data-act="mv" data-p="${p.id}" data-i="${i}" data-d="-1" aria-label="Flyt op">↑</button><button data-act="mv" data-p="${p.id}" data-i="${i}" data-d="1" aria-label="Flyt ned">↓</button></span></li>`).join('')}</ol>
-    <button class="btn wide" data-act="addex" data-p="${p.id}">Tilføj øvelse</button></section>`;
+    <button class="btn danger wide" data-act="delpass" data-p="${p.id}">Slet pas ${esc(p.id)}</button></details></section>`;
   $('#pf').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
-    p.name = f.name.trim(); p.weekday = +f.weekday;
+    p.name = f.name.trim(); p.focus = f.focus.trim(); p.weekday = +f.weekday;
     p.warmup = f.warmup.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [step, dose = ''] = l.split('|').map(x => x.trim()); return { step, dose }; });
-    saveProgram(); toast('Pas gemt');
+    saveProgram(); toast('Pas gemt'); render();
   });
 }
+acts.addpass = () => {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(l => !passById(l));
+  const p = { id: letters[0], name: 'Nyt pas', focus: '', weekday: 2, warmup: [], exercises: [] };
+  data.program.passes.push(p); saveProgram(); go(`#/program/${p.id}`);
+};
+acts.delpass = ({ p }) => {
+  if (!confirm(`Slet pas ${p} fra programmet? Dine logs fra passet bevares.`)) return;
+  data.program.passes = data.program.passes.filter(x => x.id !== p); saveProgram(); go('#/program');
+};
 acts.mv = ({ p, i, d }) => {
   const ex = passById(p).exercises, a = +i, b = a + +d;
   if (b < 0 || b >= ex.length) return;
@@ -389,6 +436,8 @@ function exerciseEditor(passId, exId) {
         <label>Type<select name="pzkind"><option value="mobilitet">Mobilitet</option><option value="skulder" ${pz.kind === 'skulder' ? 'selected' : ''}>Skulder-genoptræning</option></select></label>
       </fieldset>
       <label>Udførelse og fokus<textarea name="cue" rows="3">${esc(e.cue)}</textarea></label>
+      <label>Mine faste noter <small>vises hver gang, og Claude læser dem</small><textarea name="notes" rows="3" placeholder="Fx brug maskine 2, sæde i hul 4, skulder ok under 30 kg">${esc(e.notes)}</textarea></label>
+      <label>Gruppe<input name="group" value="${esc(e.group)}"></label>
       <label>Video-link<input name="video" value="${esc(e.video)}"></label>
       <button class="btn primary wide">Gem øvelse</button>
     </form>
@@ -396,7 +445,8 @@ function exerciseEditor(passId, exId) {
   $('#ef').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
-    Object.assign(e, { name: f.name.trim(), restSec: +f.restSec || 0, cue: f.cue.trim(), video: f.video.trim() });
+    if (f.name.trim() !== e.name) (e.replaced ||= []).push({ from: e.name, date: L.today() });
+    Object.assign(e, { name: f.name.trim(), restSec: +f.restSec || 0, cue: f.cue.trim(), video: f.video.trim(), notes: f.notes.trim(), group: f.group.trim() });
     e.variants = { std: { text: f.std.trim() }, hyp: { text: f.hyp.trim() }, deload: { text: f.deload.trim() } };
     e.pause = f.pzname.trim() ? { name: f.pzname.trim(), dose: f.pzdose.trim(), link: f.pzlink.trim(), kind: f.pzkind } : null;
     saveProgram(); toast('Øvelse gemt'); go(`#/program/${p.id}`);
@@ -461,3 +511,5 @@ function toast(msg, err) {
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
 render();
+// Hent Claudes ændringer ved opstart, men ikke midt i et pas (sparer net og strøm).
+if (cfg.token && !location.hash.startsWith('#/pas')) autoSync().then(render);
