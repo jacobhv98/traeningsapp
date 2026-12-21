@@ -682,7 +682,7 @@ const ACT_TYPES = ['Løb', 'Gåtur', 'Fodboldtræning', 'Fodboldkamp', 'Sprint',
 let editAct = null, actType = 'Løb';
 const paceOf = (a) => { if (!a.km || !a.minutes) return ''; const t = a.minutes / a.km; return `${Math.floor(t)}:${String(Math.round((t % 1) * 60)).padStart(2, '0')} min/km`; };
 acts.actType = ({ t }) => { actType = t; const el = $('#acttype'); if (el) el.value = t; document.querySelectorAll('.atype button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); };
-acts.editact = ({ id }) => { editAct = id; render(); window.scrollTo(0, 0); };
+acts.editact = ({ id }) => { editAct = id; actView = 'log'; render(); window.scrollTo(0, 0); };
 acts.cancelact = () => { editAct = null; render(); };
 let actView = 'kal', calMonth = L.today().slice(0, 7), calSel = L.today();
 const MONTHS = ['januar', 'februar', 'marts', 'april', 'maj', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'december'];
@@ -696,7 +696,7 @@ function calEvents() {
     const p = passById(s.passId), n = s.entries.reduce((k, e) => k + e.sets.length, 0);
     add(s.date, { k: 'pas', l: s.passId, t: p?.name || `Pas ${s.passId}`, sub: `${n} sæt${s.startedAt && s.finishedAt ? ', ' + Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) + ' min' : ''}` });
   });
-  data.activities.filter(a => !a.deleted).forEach(a => add(a.date, { k: 'akt', l: (a.type || '?')[0].toUpperCase(), t: a.type, sub: [a.km ? `${kgTxt(a.km)} km` : '', a.minutes ? `${a.minutes} min` : '', a.kcal ? `${a.kcal} kcal` : ''].filter(Boolean).join(', ') }));
+  data.activities.filter(a => !a.deleted).forEach(a => add(a.date, { id: a.id, note: a.note, k: 'akt', l: (a.type || '?')[0].toUpperCase(), t: a.type, sub: [a.km ? `${kgTxt(a.km)} km` : '', a.minutes ? `${a.minutes} min` : '', a.kcal ? `${a.kcal} kcal` : ''].filter(Boolean).join(', ') }));
   return m;
 }
 function calendarView() {
@@ -712,9 +712,16 @@ function calendarView() {
     <div class="cal">${cells.map(d => { if (!d) return '<i></i>'; const e = ev.get(d) || []; return `<button class="cd ${d === L.today() ? 'today' : ''} ${d === calSel ? 'sel' : ''}" data-act="calDay" data-d="${d}" aria-label="${d}${e.length ? ', ' + e.length + ' registreringer' : ''}"><span>${+d.slice(8)}</span><em>${e.slice(0, 3).map(x => `<u class="${x.k}">${esc(x.l)}</u>`).join('')}</em></button>`; }).join('')}</div>
     <p class="muted cal-sum">${nP} pas og ${nA} aktiviteter i ${MONTHS[mo - 1]}</p>
     <h2 class="h2">${fmtDate(calSel)}</h2>
-    <div class="hcards">${sel.map(x => `<div class="hcard slim"><div class="hc-top"><b>${esc(x.t)}</b><span class="pill ${x.k === 'pas' ? '' : 'up'}">${x.k === 'pas' ? 'Styrke' : 'Aktivitet'}</span></div><small class="muted">${esc(x.sub)}</small></div>`).join('') || '<p class="muted">Intet registreret denne dag.</p>'}</div>
+    <div class="hcards">${sel.map(x => `<div class="hcard slim" ${x.id ? `data-act="editact" data-id="${x.id}" role="button" tabindex="0"` : ''}><div class="hc-top"><b>${esc(x.t)}</b><span class="pill ${x.k === 'pas' ? '' : 'up'}">${x.k === 'pas' ? 'Styrke' : 'Aktivitet'}</span></div>${x.sub ? `<small class="muted">${esc(x.sub)}</small>` : ''}${x.note ? `<p class="anote">${esc(x.note)}</p>` : ''}</div>`).join('') || '<p class="muted">Intet registreret denne dag.</p>'}</div>
   </section>`;
 }
+let noteDates = [L.today()];
+const dayAgo = (n) => { const d = new Date(L.today() + 'T00:00:00'); d.setDate(d.getDate() - n); return d.toLocaleDateString('sv-SE'); };
+function noteDatesHtml() { return noteDates.slice().sort().map(d => `<span class="dpill">${fmtDate(d)}<button type="button" data-act="nDateRm" data-d="${d}" aria-label="Fjern ${d}">×</button></span>`).join('') || '<span class="muted">Vælg mindst én dato</span>'; }
+function refreshNoteDates() { const el = $('#ndates'); if (el) el.innerHTML = noteDatesHtml(); }
+acts.nDate = ({ v }) => { const d = v === 'today' ? L.today() : dayAgo(1); if (!noteDates.includes(d)) noteDates.push(d); refreshNoteDates(); };
+acts.nDateRm = ({ d }) => { noteDates = noteDates.filter(x => x !== d); refreshNoteDates(); };
+const hintOf = (t) => { const p = L.parseActivity(t), out = []; if (t.trim()) out.push(['type', p.type, p.type]); if (p.minutes) out.push(['minutes', p.minutes, p.minutes + ' min']); if (p.km) out.push(['km', p.km, kgTxt(p.km) + ' km']); if (p.kcal) out.push(['kcal', p.kcal, p.kcal + ' kcal']); if (p.hr) out.push(['hr', p.hr, 'puls ' + p.hr]); return out; };
 function activity() {
   if (actView === 'kal') return calendarView();
   const list = data.activities.filter(a => !a.deleted).sort((a, b) => (b.date + (b.createdAt || '')).localeCompare(a.date + (a.createdAt || '')));
@@ -725,7 +732,15 @@ function activity() {
   const wk = list.filter(a => a.date >= ws);
   const sum = (k) => wk.reduce((n, a) => n + (+a[k] || 0), 0);
   app.innerHTML = `<section class="pad"><h1 class="display">Aktivitet</h1>${actSeg()}
+    ${cur ? '' : `<form id="nf" class="form nform">
+      <label class="notebox">Hvad lavede du?<textarea id="ntext" rows="4" placeholder="Fx Fodbold 60 min og løb 5,2 km. Tunge ben."></textarea></label>
+      <div id="nhints" class="hints" aria-live="polite"></div>
+      <div class="dline"><span class="dl">Dato</span><div id="ndates" class="dpills">${noteDatesHtml()}</div></div>
+      <div class="dquick"><button type="button" class="chip" data-act="nDate" data-v="today">I dag</button><button type="button" class="chip" data-act="nDate" data-v="yday">I går</button><label class="chip">Vælg dato<input type="date" id="npick" class="npick"></label></div>
+      <button class="btn primary wide">Gem note</button>
+    </form>`}
     <div class="stats"><div><small>Denne uge</small><b>${wk.length}</b></div><div><small>Km</small><b>${kgTxt(Math.round(sum('km') * 10) / 10)}</b></div><div><small>Minutter</small><b>${sum('minutes')}</b></div><div><small>Kalorier</small><b>${sum('kcal') || '–'}</b></div></div>
+    ${cur ? '' : '<details class="gd"><summary><span class="pz-main"><b>Tilføj tal (valgfrit)</b><span>Km, minutter, kalorier og puls i felter</span></span><span class="pz-open">' + icon('chevd') + '</span></summary><div class="pz-body">'}
     <form id="actf" class="form">
       <div class="atype">${['Løb', 'Gåtur', 'Fodboldtræning', 'Cykling', 'Svømning'].map(t => `<button type="button" class="${type === t ? 'on' : ''}" data-act="actType" data-t="${t}">${t}</button>`).join('')}</div>
       <label>Aktivitet<input id="acttype" name="type" list="acttypes" required value="${esc(type)}"></label>
@@ -737,11 +752,30 @@ function activity() {
       <button class="btn primary wide">${cur ? 'Gem ændringer' : 'Gem aktivitet'}</button>
       ${cur ? '<button type="button" class="btn wide" data-act="cancelact">Annuller</button>' : ''}
     </form>
+    ${cur ? '' : '</div></details>'}
     <h2 class="h2">Logget</h2>
     <ul class="list al">${list.map(a => `<li><button class="al-row" data-act="editact" data-id="${a.id}"><span><b>${esc(a.type)}</b> <span class="muted">${fmtDate(a.date)}</span>
       <small>${[a.km ? `${kgTxt(a.km)} km` : '', a.minutes ? `${a.minutes} min` : '', paceOf(a), a.kcal ? `${a.kcal} kcal` : '', a.hr ? `puls ${a.hr}` : ''].filter(Boolean).join(' · ')}</small>${a.note ? `<small>${esc(a.note)}</small>` : ''}</span></button>
       <button class="x" data-act="delact" data-id="${a.id}" aria-label="Slet ${esc(a.type)}">×</button></li>`).join('') || '<li class="muted">Ingen aktiviteter endnu.</li>'}</ul>
   </section>`;
+  const nf = $('#nf');
+  if (nf) {
+    const ta = $('#ntext'), off = new Set();
+    const paint = () => { $('#nhints').innerHTML = hintOf(ta.value).map(([k, v, t]) => `<button type="button" class="hint ${off.has(k) ? 'off' : ''}" data-k="${k}" aria-pressed="${!off.has(k)}">${esc(t)}</button>`).join(''); };
+    ta.addEventListener('input', paint);
+    $('#nhints').addEventListener('click', (e) => { const b = e.target.closest('.hint'); if (!b) return; off.has(b.dataset.k) ? off.delete(b.dataset.k) : off.add(b.dataset.k); paint(); });
+    $('#npick').addEventListener('change', (e) => { if (e.target.value && !noteDates.includes(e.target.value)) noteDates.push(e.target.value); e.target.value = ''; refreshNoteDates(); });
+    nf.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const text = ta.value.trim();
+      if (!text) return toast('Skriv, hvad du lavede', true);
+      if (!noteDates.length) return toast('Vælg mindst én dato', true);
+      const p = L.parseActivity(text), keep = (k, v) => (off.has(k) ? null : v ?? null);
+      noteDates.forEach(d => upsert('activities', { id: L.uid(), createdAt: L.now(), date: d, type: off.has('type') ? 'Andet' : p.type, minutes: keep('minutes', p.minutes), km: keep('km', p.km), kcal: keep('kcal', p.kcal), hr: keep('hr', p.hr), note: text }));
+      const last = noteDates.slice().sort().pop(); calSel = last; calMonth = last.slice(0, 7); actView = 'kal';
+      toast(noteDates.length > 1 ? `Gemt på ${noteDates.length} dage` : 'Note gemt'); noteDates = [L.today()]; render();
+    });
+  }
   $('#actf').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));

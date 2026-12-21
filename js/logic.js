@@ -182,3 +182,17 @@ export function toProgramMd(d) {
   }
   return L.join('\n');
 }
+
+// Finder aktivitetstype og tal i en fri tekst (kun forslag; teksten gemmes altid uændret).
+export function parseActivity(t) {
+  const s = String(t || '').toLowerCase(), num = (x) => parseFloat(String(x).replace(',', '.'));
+  const types = [['Fodboldkamp', /fodboldkamp|kamp/], ['Fodboldtræning', /fodbold/], ['Løb', /løb|jog/], ['Gåtur', /gåtur|gik|gå en tur|walk/], ['Cykling', /cykl/], ['Svømning', /svøm/], ['Sprint', /sprint/], ['Styrketræning', /styrke|løft/], ['Mobilitet', /mobilitet|stræk|yoga/]];
+  const out = { type: types.find(([, r]) => r.test(s))?.[0] || 'Andet' };
+  let m;
+  if ((m = s.match(/(\d+(?:[.,]\d+)?)\s*km\b/))) out.km = num(m[1]);
+  if ((m = s.match(/(\d+(?:[.,]\d+)?)\s*(?:min\b|minutter)/))) out.minutes = Math.round(num(m[1]));
+  else if ((m = s.match(/(\d+(?:[.,]\d+)?)\s*(?:t\b|time\b|timer\b)/))) out.minutes = Math.round(num(m[1]) * 60);
+  if ((m = s.match(/(\d{2,4})\s*kcal/))) out.kcal = +m[1];
+  if ((m = s.match(/puls\D{0,6}(\d{2,3})|(\d{2,3})\s*bpm/))) out.hr = +(m[1] || m[2]);
+  return out;
+}
