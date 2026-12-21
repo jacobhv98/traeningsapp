@@ -175,7 +175,13 @@ function session() {
   const pz = ex.pause;
   const isLast = idx === s.entries.length - 1;
   entry.draft ||= {};
-  const seed = (i) => entry.draft[i] || entry.sets[i - 1] || (sugg && { kg: sugg.kg, reps: sugg.reps }) || prev[i] || prev[prev.length - 1] || { kg: '', reps: tgt.repLo || '' };
+  const show = (v) => (v === '' || v == null ? '' : typeof v === 'number' ? kgTxt(v) : v);
+  const rowVal = (i, f) => (i < entry.sets.length ? entry.sets[i][f] : entry.draft[i]?.[f]);
+  const ph = (i, f) => {
+    const nx = entry.sets.length;
+    const v = i === nx ? (i === 0 ? sugg?.[f] ?? prev[0]?.[f] : entry.sets[i - 1]?.[f]) : prev[i]?.[f];
+    return show(v ?? prev[prev.length - 1]?.[f] ?? (f === 'reps' ? tgt.repLo : ''));
+  };
   const partner = ex.ssWith ? (p.exercises.find(x => x.id === ex.ssWith) && s.entries.findIndex(e => e.exerciseId === ex.ssWith)) : -1;
 
   app.innerHTML = `
@@ -203,7 +209,7 @@ function session() {
 
   <section class="ex">
     <h1 class="ex-name">${esc(entry.name)}</h1>
-    <p class="ex-sub">${esc(variant.text)}${ex.restSec ? `, ${fmtRest(ex.restSec)} pause` : ex.ssWith ? ', superset' : ''}</p>
+    <div class="vars">${['std', 'hyp', 'deload'].map(k => ex.variants?.[k]?.text ? `<div class="v ${(s.block === k) ? 'on' : ''}"><b>${{ std: 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}<div class="v"><b>Pause</b><span>${ex.restSec ? fmtRest(ex.restSec) : partner >= 0 ? 'ingen, videre til partner' : 'ingen'}</span></div></div>
     ${entry.swappedFrom ? `<p class="note-line amber">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `: ${esc(entry.swapNote)}` : ''}</p>` : ''}
     ${target ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
     <div class="chips">
@@ -212,20 +218,19 @@ function session() {
       ${ex.ssWith && partner >= 0 ? `<button class="chip ss" data-act="jump" data-i="${partner}">${icon('link')} Superset: ${esc(s.entries[partner].name)}</button>` : ex.restSec === 0 ? '<span class="chip ghost">Superset: vælg partner under Program</span>' : ''}
     </div>
     ${sugg ? `<button class="goal" data-act="why">Mål i dag ${kgTxt(sugg.kg)} kg × ${sugg.reps}<small>${esc(sugg.why)}</small></button>` : ''}
-    ${ex.notes ? `<p class="note-line">${esc(ex.notes)}</p>` : ''}
     ${entry.skipped ? '<p class="note-line red">Sprunget over i dag</p>' : ''}
 
     <div class="big">
       ${Array.from({ length: nRows }, (_, i) => {
-        const done = i < entry.sets.length, v = done ? entry.sets[i] : seed(i), pv = prev[i];
+        const done = i < entry.sets.length, pv = prev[i];
         const nx = i === entry.sets.length;
         return `<div class="sr ${done ? 'd' : ''} ${nx ? 'nx' : ''}">
           <span class="n">${i + 1}</span>
           <div class="mid">
             <div class="nums">
-              <input class="inp kg" inputmode="decimal" data-row="${i}" data-f="kg" value="${v.kg === '' || v.kg == null ? '' : kgTxt(v.kg)}" placeholder="${pv ? kgTxt(pv.kg) : '0'}" aria-label="Kg, sæt ${i + 1}" ${done ? 'readonly' : ''}><span class="u">kg</span>
+              <input class="inp kg" inputmode="decimal" data-row="${i}" data-f="kg" value="${show(rowVal(i, 'kg'))}" placeholder="${ph(i, 'kg') || '0'}" aria-label="Kg, sæt ${i + 1}"><span class="u">kg</span>
               <span class="x">×</span>
-              <input class="inp rp" inputmode="numeric" data-row="${i}" data-f="reps" value="${v.reps ?? ''}" placeholder="${pv?.reps ?? tgt.repLo ?? ''}" aria-label="Reps, sæt ${i + 1}" ${done ? 'readonly' : ''}><span class="u">reps</span>
+              <input class="inp rp" inputmode="numeric" data-row="${i}" data-f="reps" value="${rowVal(i, 'reps') ?? ''}" placeholder="${ph(i, 'reps')}" aria-label="Reps, sæt ${i + 1}"><span class="u">reps</span>
             </div>
             <span class="pv">${pv ? `Forrige ${kgTxt(pv.kg)} × ${pv.reps}` : 'Ingen tidligere'}</span>
           </div>
@@ -240,10 +245,18 @@ function session() {
       ${pz.link ? `<a class="pz-link" href="${esc(pz.link)}" target="_blank" rel="noopener" aria-label="Se øvelsen">${icon('video')}</a>` : ''}
     </div>` : ''}
 
+    ${(ex.steps || ex.focus || ex.why || ex.notes || ex.video) ? `<div class="guide">
+      ${ex.steps ? `<h3>Sådan gør du</h3><p>${esc(ex.steps)}</p>` : ''}
+      ${ex.focus ? `<h3>Fokus</h3><p>${esc(ex.focus)}</p>` : ''}
+      ${ex.notes ? `<h3>Noter</h3><p>${esc(ex.notes)}</p>` : ''}
+      ${ex.why ? `<h3>Hvorfor (videnskab)</h3><p>${esc(ex.why)}</p>` : ''}
+      ${ex.video ? `<a class="vid" href="${esc(ex.video)}" target="_blank" rel="noopener">${icon('video')} Se video-guide</a>` : ''}
+    </div>` : ''}
+
     <dialog class="sheet" id="more">
       <form method="dialog" class="sheet-in">
         <h2>${esc(entry.name)}</h2>
-        ${ex.cue ? `<p class="cuetext">${esc(ex.cue)}${ex.video ? ` <a href="${esc(ex.video)}" target="_blank" rel="noopener">Se video</a>` : ''}</p>` : ''}
+        
         <label class="field">Note til i dag<textarea id="exnote" rows="2" placeholder="Fx tungt i dag, ondt i skulderen">${esc(entry.note)}</textarea></label>
         <label class="field">Lavede en anden øvelse<input id="swapname" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Fx DB Bench Press"></label>
         <label class="field">Hvorfor<input id="swapwhy" value="${esc(entry.swapNote)}" placeholder="Valgfrit"></label>
@@ -270,9 +283,25 @@ function session() {
     ${isLast ? '<button class="btn primary" data-act="finish">Afslut pas</button>' : `<button class="btn primary" data-act="move" data-d="1"><span>Næste</span><small>${esc(s.entries[idx + 1].name)}</small></button>`}
   </nav>`;
 
-  app.querySelectorAll('input[data-row]').forEach(inp => inp.addEventListener('change', () => {
-    const i = +inp.dataset.row; entry.draft[i] = { ...seed(i), [inp.dataset.f]: inp.value }; save();
-  }));
+  // Skriv kg og reps: sættet afkrydses automatisk, når begge er udfyldt (ved Enter/forlad felt, eller kort pause i skrivning).
+  let tm;
+  const rowIn = (i, f) => app.querySelector(`input[data-row="${i}"][data-f="${f}"]`);
+  const commit = (i) => {
+    const kgI = rowIn(i, 'kg'), rpI = rowIn(i, 'reps'); if (!kgI || !rpI) return;
+    if (i < entry.sets.length) {
+      const reps = parseInt(rpI.value, 10), kg = num(kgI.value);
+      if (reps && entry.sets[i] && (reps !== entry.sets[i].reps || (kg || 0) !== entry.sets[i].kg)) { entry.sets[i] = { kg: kg || 0, reps }; upsert('sessions', s); toast('Sæt rettet'); }
+      return;
+    }
+    entry.draft[i] = { kg: kgI.value, reps: rpI.value }; save();
+    if (i === entry.sets.length && kgI.value.trim() !== '' && parseInt(rpI.value, 10) > 0) acts.done({ i });
+  };
+  app.querySelectorAll('input[data-row]').forEach(inp => {
+    const i = +inp.dataset.row;
+    inp.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => commit(i), 1600); });
+    inp.addEventListener('change', () => { clearTimeout(tm); commit(i); });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+  });
   if (resting) startTick();
 }
 const shortName = (n) => (n.length > 22 ? n.slice(0, 20) + '…' : n);
@@ -294,8 +323,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && lo
 const num = (v) => parseFloat(String(v ?? '').replace(',', '.'));
 acts.done = ({ i }) => {
   const s = active(), entry = s.entries[s.cursor || 0];
-  const kg = num(app.querySelector(`input[data-row="${i}"][data-f="kg"]`).value) || 0;
-  const reps = parseInt(app.querySelector(`input[data-row="${i}"][data-f="reps"]`).value, 10);
+  const val = (f) => { const el = app.querySelector(`input[data-row="${i}"][data-f="${f}"]`); return el.value.trim() !== '' ? el.value : el.placeholder; };
+  const kg = num(val('kg')) || 0;
+  const reps = parseInt(val('reps'), 10);
   if (!reps) return toast('Skriv antal reps', true);
   entry.sets.push({ kg, reps }); delete entry.draft?.[i]; entry.skipped = undefined;
   upsert('sessions', s);
@@ -495,7 +525,7 @@ acts.mv = ({ p, i, d }) => {
   [ex[a], ex[b]] = [ex[b], ex[a]]; saveProgram(); render();
 };
 acts.addex = ({ p }) => {
-  const e = { id: `${p}-${L.uid()}`, name: 'Ny øvelse', group: '', restSec: 90, cue: '', video: '', variants: { std: { text: '3 × 8-10' }, hyp: { text: '3 × 10-12' }, deload: { text: '2 × 8 @ RPE 6' } }, pause: null };
+  const e = { id: `${p}-${L.uid()}`, name: 'Ny øvelse', group: '', restSec: 90, steps: '', focus: '', why: '', video: '', variants: { std: { text: '3 × 8-10' }, hyp: { text: '3 × 10-12' }, deload: { text: '2 × 8 @ RPE 6' } }, pause: null };
   passById(p).exercises.push(e); saveProgram(); go(`#/program/${p}/${e.id}`);
 };
 function exerciseEditor(passId, exId) {
@@ -515,7 +545,9 @@ function exerciseEditor(passId, exId) {
         <label>Link<input name="pzlink" value="${esc(pz.link)}"></label>
         <label>Type<select name="pzkind"><option value="mobilitet">Mobilitet</option><option value="skulder" ${pz.kind === 'skulder' ? 'selected' : ''}>Skulder-genoptræning</option></select></label>
       </fieldset>
-      <label>Udførelse og fokus<textarea name="cue" rows="3">${esc(e.cue)}</textarea></label>
+      <label>Sådan gør du (trin for trin)<textarea name="steps" rows="3">${esc(e.steps)}</textarea></label>
+      <label>Fokus<textarea name="focus" rows="2">${esc(e.focus)}</textarea></label>
+      <label>Hvorfor (videnskab)<textarea name="why" rows="3">${esc(e.why)}</textarea></label>
       <label>Mine faste noter <small>vises hver gang, og Claude læser dem</small><textarea name="notes" rows="3" placeholder="Fx brug maskine 2, sæde i hul 4, skulder ok under 30 kg">${esc(e.notes)}</textarea></label>
       <label>Gruppe<input name="group" value="${esc(e.group)}"></label>
       <label>Video-link<input name="video" value="${esc(e.video)}"></label>
@@ -526,7 +558,7 @@ function exerciseEditor(passId, exId) {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
     if (f.name.trim() !== e.name) (e.replaced ||= []).push({ from: e.name, date: L.today() });
-    Object.assign(e, { name: f.name.trim(), restSec: +f.restSec || 0, ssWith: f.ssWith || undefined, cue: f.cue.trim(), video: f.video.trim(), notes: f.notes.trim(), group: f.group.trim() });
+    Object.assign(e, { name: f.name.trim(), restSec: +f.restSec || 0, ssWith: f.ssWith || undefined, steps: f.steps.trim(), focus: f.focus.trim(), why: f.why.trim(), video: f.video.trim(), notes: f.notes.trim(), group: f.group.trim() });
     e.variants = { std: { text: f.std.trim() }, hyp: { text: f.hyp.trim() }, deload: { text: f.deload.trim() } };
     e.pause = f.pzname.trim() ? { name: f.pzname.trim(), dose: f.pzdose.trim(), link: f.pzlink.trim(), kind: f.pzkind } : null;
     saveProgram(); toast('Øvelse gemt'); go(`#/program/${p.id}`);
