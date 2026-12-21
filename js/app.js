@@ -25,7 +25,8 @@ const pairOf = (p, ex) => {
 };
 const exById = (id) => { for (const p of data.program.passes) for (const e of p.exercises) if (e.id === id) return e; return null; };
 const active = () => data.sessions.find(s => s.status === 'active' && !s.deleted);
-const week = () => L.currentWeek(data.cycle);
+const absWeek = () => L.trainingAbsWeek(data);
+const week = () => L.weekInCycle(absWeek(), data.cycle.length);
 const block = () => L.activeBlock(data.cycle, week());
 
 let rest = JSON.parse(localStorage.getItem('traening.rest') || 'null'); // { until, exId, setIdx }
@@ -59,9 +60,10 @@ function home() {
   const w = week(), b = block(), a = active();
   if (!data.program.passes.length) return onboarding();
   // Ingen faste dage: du vælger selv. Et pas er grønt, når det er gennemført i denne uge (mandag til søndag).
-  const t = new Date(L.today() + 'T00:00:00'); t.setDate(t.getDate() - ((t.getDay() + 6) % 7));
-  const weekStart = t.toLocaleDateString('sv-SE');
-  const doneIn = (pid) => data.sessions.filter(s => s.passId === pid && s.status === 'done' && !s.deleted && s.date && s.date >= weekStart).sort((x, y) => y.date.localeCompare(x.date))[0];
+  const aw = absWeek();
+  const doneIn = (pid) => data.sessions.filter(s => s.passId === pid && s.status === 'done' && !s.deleted && !s.imported && s.weekNo === aw).sort((x, y) => (y.date || '').localeCompare(x.date || ''))[0];
+  const startedThisWeek = data.sessions.some(s => !s.deleted && !s.imported && s.weekNo === aw);
+  const prevDone = aw > 1 && !startedThisWeek && data.sessions.some(s => !s.deleted && !s.imported && s.weekNo === aw - 1);
   const lastAct = data.activities.filter(x => !x.deleted).sort((x, y) => y.date.localeCompare(x.date))[0];
   const passes = data.program.passes;
   const undone = passes.filter(p => !doneIn(p.id));
@@ -73,6 +75,7 @@ function home() {
   app.innerHTML = `<section class="pad">
     <header class="hd"><h1>Uge ${w}<small>af ${data.cycle.length}</small></h1><span class="pill ${b}">${BLOCK[b]}</span></header>
     <div class="weeks" aria-label="Uge ${w} af ${data.cycle.length}">${Array.from({ length: data.cycle.length }, (_, i) => `<i class="${i + 1 < w ? 'past' : i + 1 === w ? 'now' : ''} ${i + 1 === dl ? 'dl' : ''}"></i>`).join('')}</div>
+    ${prevDone ? `<article class="weekdone"><b>Uge ${L.weekInCycle(aw - 1, data.cycle.length)} er færdig</b><span>Nu er det uge ${w}. Alle pas er klar igen.</span></article>` : ''}
     ${allDone ? `<article class="hero ok"><span class="lab">Denne uge</span><h2>Alle pas er færdige</h2><p class="okp">${passes.length} af ${passes.length} gennemført. Godt arbejde.</p></article>` : `
     <article class="hero">
       <span class="lab">${a ? 'I gang' : 'Næste pas'}</span>
@@ -140,7 +143,7 @@ acts.start = ({ pass }) => {
   if (a && a.passId === pass) return go('#/pas');
   if (a && !discard(a, `Du har pas ${a.passId} i gang. Skift til ${p.name}?`)) return;
   const s = {
-    id: L.uid(), date: L.today(), passId: p.id, week: week(), block: block(), status: 'active', cursor: 0, warmupDone: [],
+    id: L.uid(), date: L.today(), passId: p.id, week: week(), block: block(), status: 'active', weekNo: absWeek(), cursor: 0, warmupDone: [],
     entries: p.exercises.map(e => ({ exerciseId: e.id, name: e.name, sets: [], pauseDone: [], note: '' })), note: '',
   };
   upsert('sessions', s);
@@ -466,80 +469,132 @@ acts.finish = () => {
   const nSets = s.entries.reduce((n, e) => n + e.sets.length, 0), vol = Math.round(s.entries.reduce((n, e) => n + e.sets.reduce((m, x) => m + (+x.kg || 0) * (+x.reps || 0), 0), 0));
   if (!confirm(`Afslut ${passById(s.passId)?.name}?\n\n${done} af ${s.entries.length} øvelser, ${nSets} sæt, ${vol} kg samlet løftet.`)) return;
   app.querySelectorAll('dialog[open]').forEach(d => d.close());
-  s.status = 'done'; s.finishedAt = L.now(); upsert('sessions', s);
-  acts.endrest(); toast('Pas gemt'); go('#/'); autoSync().then(render);
+  const wBefore = absWeek();
+  s.weekNo ||= wBefore; s.status = 'done'; s.finishedAt = L.now(); upsert('sessions', s);
+  const wAfter = absWeek();
+  acts.endrest(); toast(wAfter > wBefore ? `Uge ${L.weekInCycle(wBefore, data.cycle.length)} færdig. Nu uge ${L.weekInCycle(wAfter, data.cycle.length)}` : 'Pas gemt'); go('#/'); autoSync().then(render);
 };
 
 // ---------------- Historik ----------------
+const topKg = (sets) => sets.reduce((m, x) => Math.max(m, +x.kg || 0), 0);
+const volOf = (sets) => sets.reduce((m, x) => m + (+x.kg || 0) * (+x.reps || 0), 0);
+const repsOf = (sets) => sets.reduce((m, x) => m + (+x.reps || 0), 0);
+// Én måling pr. logget øvelse, ældst først
+function seriesFor(exId) {
+  return L.historyFor(data, exId).slice().reverse().map(h => ({ h, sets: h.entry.sets, s: h.session }));
+}
+const METRICS = { kg: ['Topvægt', 'kg', (p) => topKg(p.sets) || repsOf(p.sets)], e1: ['Est. 1RM', 'kg', (p) => p.sets.reduce((m, x) => Math.max(m, L.e1rm(x.kg, x.reps)), 0)], vol: ['Volumen', 'kg', (p) => volOf(p.sets)] };
+let hMetric = 'kg', hRange = 'alle', hSel = null;
+function spark(vals) {
+  if (vals.length < 2) return '';
+  const W = 64, H = 24, lo = Math.min(...vals), hi = Math.max(...vals), x = (i) => 2 + (i * (W - 4)) / (vals.length - 1), y = (v) => H - 3 - ((v - lo) / (hi - lo || 1)) * (H - 6);
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(vals.length - 1).toFixed(1)}" cy="${y(vals[vals.length - 1]).toFixed(1)}" r="2.6"/></svg>`;
+}
 function history(exId) {
   if (exId) return historyDetail(exId);
   app.innerHTML = `<section class="pad"><h1 class="display">Historik</h1>
-    ${data.program.passes.map(p => `<h2 class="h2">Pas ${esc(p.id)}: ${esc(p.name)}</h2><ul class="list">
-      ${p.exercises.map(e => { const h = L.historyFor(data, e.id)[0];
-        return `<li><a href="#/historik/${e.id}"><b>${esc(e.name)}</b><span>${h ? esc(L.fmtSets(h.entry.sets) || h.entry.note || '–') : '<i class="muted">ingen data</i>'}</span></a></li>`; }).join('')}
+    <p class="muted">Tryk på en øvelse for at se din udvikling.</p>
+    ${data.program.passes.map(p => `<h2 class="h2">${esc(p.name)}</h2><ul class="list hl">
+      ${p.exercises.map(e => { const ser = seriesFor(e.id), vals = ser.map(q => METRICS.kg[2](q)).filter(v => v > 0), last = ser[ser.length - 1];
+        const d = vals.length > 1 ? vals[vals.length - 1] - vals[vals.length - 2] : 0;
+        return `<li><a href="#/historik/${e.id}"><span class="hl-main"><b>${esc(e.name)}</b><span>${last ? esc(L.fmtSets(last.sets) || '–') : '<i class="muted">ingen data</i>'}</span></span>${spark(vals.slice(-8))}<span class="delta ${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${vals.length > 1 ? (d > 0 ? '+' : '') + kgTxt(d) : ''}</span></a></li>`; }).join('')}
     </ul>`).join('')}
     ${pastSessions()}
   </section>`;
 }
 function pastSessions() {
   const list = data.sessions.filter(s => s.status === 'done' && !s.deleted).sort((a, b) => L.sortKey(b) - L.sortKey(a)).slice(0, 20);
-  return `<h2 class="h2">Seneste pas</h2><ul class="list">${list.map(s => `<li><span><b>Pas ${esc(s.passId)}</b> uge ${s.week}${s.block === 'deload' ? ' (deload)' : ''}</span><span class="muted">${fmtDate(s.date)}, ${s.entries.filter(e => e.sets.length).length} øvelser</span></li>`).join('')}</ul>`;
+  return `<h2 class="h2">Seneste pas</h2><ul class="list">${list.map(s => `<li><span><b>Pas ${esc(s.passId)}</b> uge ${s.week}${s.block === 'deload' ? ' (deload)' : ''}</span><span class="muted">${s.date ? fmtDate(s.date) : 'importeret'}, ${s.entries.filter(e => e.sets.length).length} øvelser</span></li>`).join('') || '<li class="muted">Ingen færdige pas endnu.</li>'}</ul>`;
 }
+acts.hMetric = ({ m }) => { hMetric = m; hSel = null; render(); };
+acts.hRange = ({ r }) => { hRange = r; hSel = null; render(); };
+acts.hPt = ({ i }) => { hSel = +i; render(); };
 function historyDetail(exId) {
   const ex = exById(exId);
-  const hist = L.historyFor(data, exId).reverse(); // ældst først til grafen
-  const pts = hist.map(h => {
-    const best = h.entry.sets.reduce((m, s) => Math.max(m, L.e1rm(s.kg, s.reps)), 0);
-    const reps = h.entry.sets.reduce((m, s) => m + (s.reps || 0), 0);
-    return { v: best || reps, h };
-  }).filter(p => p.v);
-  const byReps = pts.length && hist.every(h => h.entry.sets.every(s => !s.kg));
+  let ser = seriesFor(exId);
+  const noKg = ser.length && ser.every(q => !topKg(q.sets));
+  const m = noKg ? { ...METRICS.kg, 1: 'reps' } : METRICS[hMetric];
+  let pts = ser.map(q => ({ ...q, v: noKg ? repsOf(q.sets) : m[2](q) })).filter(p => p.v > 0);
+  if (hRange !== 'alle') pts = pts.slice(-Math.max(2, +hRange));
+  const sel = Math.min(hSel ?? pts.length - 1, pts.length - 1);
+  const best = pts.reduce((b, p, i) => (p.v > (pts[b]?.v ?? -1) ? i : b), 0);
+  const first = pts[0], last = pts[pts.length - 1];
+  const unit = noKg ? 'reps' : 'kg';
+  const lab = (p) => (p.s.date ? fmtDate(p.s.date) : `uge ${p.s.week}`);
   app.innerHTML = `<section class="pad">
     <a class="crumb" href="#/historik">Historik</a>
     <h1 class="display small">${esc(ex?.name || exId)}</h1>
-    ${pts.length > 1 ? chart(pts, byReps ? 'reps i alt' : 'estimeret 1RM, kg') : '<p class="muted">Grafen vises, når der er to eller flere logninger.</p>'}
+    ${pts.length ? `<div class="stats"><div><small>Bedste</small><b>${kgTxt(pts[best].v)} ${unit}</b></div><div><small>Seneste</small><b>${kgTxt(last.v)} ${unit}</b></div><div><small>Siden start</small><b>${pts.length > 1 ? (last.v - first.v > 0 ? '+' : '') + kgTxt(last.v - first.v) : '–'}</b></div><div><small>Logninger</small><b>${pts.length}</b></div></div>` : ''}
+    ${noKg ? '' : `<div class="seg" role="group" aria-label="Vis">${Object.entries(METRICS).map(([k, v]) => `<button class="${hMetric === k ? 'on' : ''}" data-act="hMetric" data-m="${k}">${v[0]}</button>`).join('')}</div>`}
+    <div class="seg" role="group" aria-label="Periode">${[['8', 'Seneste 8'], ['alle', 'Alle']].map(([k, t]) => `<button class="${hRange === k ? 'on' : ''}" data-act="hRange" data-r="${k}">${t}</button>`).join('')}</div>
+    ${pts.length > 1 ? lineChart(pts, sel, best, unit) : '<p class="muted">Grafen vises, når der er to eller flere logninger.</p>'}
+    ${pts.length ? `<div class="readout"><b>${esc(lab(pts[sel]))}${pts[sel].s.block === 'deload' ? ', deload' : ''}</b><span>${esc(L.fmtSets(pts[sel].sets))}</span>${pts[sel].h.entry.note ? `<small>${esc(pts[sel].h.entry.note)}</small>` : ''}${sel === best ? '<em>Personlig rekord</em>' : ''}</div>` : ''}
     <table class="hist"><thead><tr><th>Hvornår</th><th>Sæt</th></tr></thead><tbody>
-    ${hist.slice().reverse().map(({ session: s, entry: e }) => `<tr><td>${s.date ? fmtDate(s.date) : '–'}<small>uge ${s.week}${s.block === 'deload' ? ', deload' : ''}</small></td>
-      <td>${esc(L.fmtSets(e.sets)) || '–'}${e.swappedFrom ? `<small>byttet: ${esc(e.name)}</small>` : ''}${e.note ? `<small>${esc(e.note)}</small>` : ''}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Ingen logninger endnu.</td></tr>'}
+    ${ser.slice().reverse().map(({ s, h }) => `<tr><td>${s.date ? fmtDate(s.date) : 'importeret'}<small>uge ${s.week}${s.block === 'deload' ? ', deload' : ''}</small></td>
+      <td>${esc(L.fmtSets(h.entry.sets)) || '–'}${h.entry.swappedFrom ? `<small>byttet: ${esc(h.entry.name)}</small>` : ''}${h.entry.note ? `<small>${esc(h.entry.note)}</small>` : ''}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Ingen logninger endnu.</td></tr>'}
     </tbody></table></section>`;
 }
-function chart(pts, label) {
-  const W = 320, H = 140, P = 22;
-  const vs = pts.map(p => p.v), lo = Math.min(...vs) * 0.95, hi = Math.max(...vs) * 1.05 || 1;
-  const x = (i) => P + (i * (W - 2 * P)) / Math.max(1, pts.length - 1);
-  const y = (v) => H - P - ((v - lo) / (hi - lo || 1)) * (H - 2 * P);
-  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
-  return `<figure class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Udvikling i ${label}">
-    <path d="${path}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
-    ${pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.5"/>`).join('')}
-    <text x="${P}" y="14">${kgTxt(Math.round(hi))}</text><text x="${P}" y="${H - 6}">${kgTxt(Math.round(lo))}</text>
-  </svg><figcaption>${label}</figcaption></figure>`;
+function lineChart(pts, sel, best, unit) {
+  const W = 340, H = 200, PL = 36, PR = 12, PT = 14, PB = 26;
+  const vs = pts.map(p => p.v), lo0 = Math.min(...vs), hi0 = Math.max(...vs), pad = (hi0 - lo0 || hi0 || 1) * 0.15, lo = Math.max(0, lo0 - pad), hi = hi0 + pad;
+  const x = (i) => PL + (i * (W - PL - PR)) / Math.max(1, pts.length - 1);
+  const y = (v) => H - PB - ((v - lo) / (hi - lo || 1)) * (H - PT - PB);
+  const ticks = [lo, (lo + hi) / 2, hi].map(v => Math.round(v * 2) / 2);
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+  const area = `${line} L${x(pts.length - 1).toFixed(1)},${H - PB} L${x(0).toFixed(1)},${H - PB} Z`;
+  const xl = (i) => (pts[i].s.date ? fmtDate(pts[i].s.date).replace(/\s?\d{4}$/, '') : `u${pts[i].s.week}`);
+  return `<figure class="chart big"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Udvikling over tid">
+    ${ticks.map(t => `<line x1="${PL}" x2="${W - PR}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" class="grid"/><text x="${PL - 6}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end">${kgTxt(t)}</text>`).join('')}
+    <path d="${area}" class="area"/><path d="${line}" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <line x1="${x(sel).toFixed(1)}" x2="${x(sel).toFixed(1)}" y1="${PT}" y2="${H - PB}" class="cursor"/>
+    ${pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${i === sel ? 6 : i === best ? 5 : 3.5}" class="${i === sel ? 'sel' : i === best ? 'pr' : ''}"/><circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="16" class="hit" data-act="hPt" data-i="${i}"/>`).join('')}
+    <text x="${x(0).toFixed(1)}" y="${H - 6}" text-anchor="start">${xl(0)}</text><text x="${x(pts.length - 1).toFixed(1)}" y="${H - 6}" text-anchor="end">${xl(pts.length - 1)}</text>
+  </svg><figcaption>${esc(unit)} pr. logning. Tryk på et punkt. Det store punkt er din bedste.</figcaption></figure>`;
 }
 
 // ---------------- Aktivitet ----------------
 const ACT_TYPES = ['Løb', 'Gåtur', 'Fodboldtræning', 'Fodboldkamp', 'Sprint', 'Cykling', 'Svømning', 'Mobilitet'];
+let editAct = null, actType = 'Løb';
+const paceOf = (a) => { if (!a.km || !a.minutes) return ''; const t = a.minutes / a.km; return `${Math.floor(t)}:${String(Math.round((t % 1) * 60)).padStart(2, '0')} min/km`; };
+acts.actType = ({ t }) => { actType = t; const el = $('#acttype'); if (el) el.value = t; document.querySelectorAll('.atype button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); };
+acts.editact = ({ id }) => { editAct = id; render(); window.scrollTo(0, 0); };
+acts.cancelact = () => { editAct = null; render(); };
 function activity() {
-  const list = data.activities.filter(a => !a.deleted).sort((a, b) => b.date.localeCompare(a.date));
+  const list = data.activities.filter(a => !a.deleted).sort((a, b) => (b.date + (b.createdAt || '')).localeCompare(a.date + (a.createdAt || '')));
+  const cur = editAct ? data.activities.find(a => a.id === editAct) : null;
+  const type = cur ? cur.type : actType;
+  const mon = new Date(L.today() + 'T00:00:00'); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+  const ws = mon.toLocaleDateString('sv-SE');
+  const wk = list.filter(a => a.date >= ws);
+  const sum = (k) => wk.reduce((n, a) => n + (+a[k] || 0), 0);
   app.innerHTML = `<section class="pad"><h1 class="display">Aktivitet</h1>
+    <div class="stats"><div><small>Denne uge</small><b>${wk.length}</b></div><div><small>Km</small><b>${kgTxt(Math.round(sum('km') * 10) / 10)}</b></div><div><small>Minutter</small><b>${sum('minutes')}</b></div><div><small>Kalorier</small><b>${sum('kcal') || '–'}</b></div></div>
     <form id="actf" class="form">
-      <label>Hvad<input name="type" list="acttypes" required placeholder="Fx løb"></label>
+      <div class="atype">${['Løb', 'Gåtur', 'Fodboldtræning', 'Cykling', 'Svømning'].map(t => `<button type="button" class="${type === t ? 'on' : ''}" data-act="actType" data-t="${t}">${t}</button>`).join('')}</div>
+      <label>Aktivitet<input id="acttype" name="type" list="acttypes" required value="${esc(type)}"></label>
       <datalist id="acttypes">${ACT_TYPES.map(t => `<option value="${t}">`).join('')}</datalist>
-      <div class="row"><label>Minutter<input name="minutes" inputmode="numeric"></label><label>Km<input name="km" inputmode="decimal"></label></div>
-      <label>Dato<input name="date" type="date" value="${L.today()}"></label>
-      <label>Note<textarea name="note" rows="2" placeholder="Fx tunge ben, god tur"></textarea></label>
-      <button class="btn primary wide">Gem aktivitet</button>
+      <div class="row"><label>Km<input name="km" inputmode="decimal" value="${cur?.km ?? ''}" placeholder="5,2"></label><label>Minutter<input name="minutes" inputmode="numeric" value="${cur?.minutes ?? ''}" placeholder="30"></label></div>
+      <div class="row"><label>Kalorier (kcal)<input name="kcal" inputmode="numeric" value="${cur?.kcal ?? ''}" placeholder="350"></label><label>Gns. puls<input name="hr" inputmode="numeric" value="${cur?.hr ?? ''}" placeholder="150"></label></div>
+      <label>Dato<input name="date" type="date" value="${cur?.date || L.today()}"></label>
+      <label>Note<textarea name="note" rows="2" placeholder="Fx tunge ben, god tur, bakket rute">${esc(cur?.note || '')}</textarea></label>
+      <button class="btn primary wide">${cur ? 'Gem ændringer' : 'Gem aktivitet'}</button>
+      ${cur ? '<button type="button" class="btn wide" data-act="cancelact">Annuller</button>' : ''}
     </form>
-    <ul class="list">${list.map(a => `<li><span><b>${esc(a.type)}</b> ${a.minutes ? `${a.minutes} min` : ''} ${a.km ? `${kgTxt(a.km)} km` : ''}${a.note ? `<small>${esc(a.note)}</small>` : ''}</span>
-      <span class="muted">${fmtDate(a.date)} <button class="x" data-act="delact" data-id="${a.id}" aria-label="Slet">×</button></span></li>`).join('')}</ul>
+    <h2 class="h2">Logget</h2>
+    <ul class="list al">${list.map(a => `<li><button class="al-row" data-act="editact" data-id="${a.id}"><span><b>${esc(a.type)}</b> <span class="muted">${fmtDate(a.date)}</span>
+      <small>${[a.km ? `${kgTxt(a.km)} km` : '', a.minutes ? `${a.minutes} min` : '', paceOf(a), a.kcal ? `${a.kcal} kcal` : '', a.hr ? `puls ${a.hr}` : ''].filter(Boolean).join(' · ')}</small>${a.note ? `<small>${esc(a.note)}</small>` : ''}</span></button>
+      <button class="x" data-act="delact" data-id="${a.id}" aria-label="Slet ${esc(a.type)}">×</button></li>`).join('') || '<li class="muted">Ingen aktiviteter endnu.</li>'}</ul>
   </section>`;
   $('#actf').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
-    upsert('activities', { id: L.uid(), date: f.date, type: f.type.trim(), minutes: +f.minutes || null, km: parseFloat(String(f.km).replace(',', '.')) || null, note: f.note.trim() });
-    toast('Aktivitet gemt'); render(); autoSync().then(render);
+    const n = (v) => parseFloat(String(v).replace(',', '.')) || null;
+    const item = { id: cur?.id || L.uid(), createdAt: cur?.createdAt || L.now(), date: f.date, type: f.type.trim(), minutes: n(f.minutes), km: n(f.km), kcal: n(f.kcal), hr: n(f.hr), note: f.note.trim() };
+    upsert('activities', item);
+    editAct = null; toast(cur ? 'Ændringer gemt' : 'Aktivitet gemt'); render();
   });
 }
-acts.delact = ({ id }) => { const a = data.activities.find(x => x.id === id); if (confirm(`Slet ${a.type}?`)) { a.deleted = true; upsert('activities', a); render(); } };
+acts.delact = ({ id }) => { const a = data.activities.find(x => x.id === id); if (confirm(`Slet ${a.type}?`)) { a.deleted = true; upsert('activities', a); editAct = null; render(); } };
 
 // ---------------- Program-editor ----------------
 const saveProgram = () => { touch(data.program); save(); autoSync(); };

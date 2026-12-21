@@ -20,6 +20,19 @@ export function currentWeek(cycle, dateStr = today()) {
 }
 
 // Hvilken variant gælder: deload-ugen vinder, ellers den valgte blok (std/hyp).
+// Træningsuge efter gennemførte pas, ikke kalenderen: når alle pas i ugen er gennemført, går appen selv videre til næste uge.
+export function trainingAbsWeek(data) {
+  const c = data.cycle, ids = data.program.passes.map(p => p.id);
+  const base = c.weekOverride ? { abs: c.weekOverride.week, since: c.weekOverride.setOn } : { abs: 1, since: c.startDate };
+  let w = base.abs;
+  if (!ids.length) return w;
+  for (let guard = 0; guard < 400; guard++) {
+    const done = new Set(data.sessions.filter(x => !x.deleted && !x.imported && x.status === 'done' && x.weekNo === w && (!c.weekOverride || !x.date || x.date >= base.since)).map(x => x.passId));
+    if (ids.every(id => done.has(id))) w++; else break;
+  }
+  return w;
+}
+export const weekInCycle = (abs, len = 8) => ((abs - 1) % (len || 8)) + 1;
 export function activeBlock(cycle, week) {
   return week === (cycle.deloadWeek || 8) ? 'deload' : (cycle.block || 'std');
 }

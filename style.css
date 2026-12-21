@@ -284,3 +284,32 @@ details.pz { display: block; }
 .pass-row .ctl button { width: 40px; height: 40px; border-radius: 12px; border: 0; background: var(--s2); color: var(--sec); cursor: pointer; }
 .moverow { display: flex; gap: 8px; margin-top: 8px; }
 .moverow select { flex: 1; min-height: 52px; border-radius: 16px; border: 1px solid var(--line); background: var(--s1); color: var(--text); padding: 0 12px; font: inherit; }
+
+/* v14: uge-banner, historik-grafer, aktivitet */
+.weekdone { display: grid; gap: 2px; margin: 12px 0; padding: 14px 16px; border-radius: 18px; background: color-mix(in srgb, var(--green) 14%, var(--s1)); border: 1px solid color-mix(in srgb, var(--green) 40%, transparent); }
+.weekdone b { color: var(--green); } .weekdone span { color: var(--sec); font-size: 14px; }
+.hl a { display: flex; align-items: center; gap: 12px; }
+.hl-main { flex: 1; min-width: 0; display: grid; }
+.hl-main span { color: var(--sec); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spark { width: 64px; height: 24px; color: var(--acc); flex: none; } .spark circle { fill: var(--acc); }
+.delta { min-width: 44px; text-align: right; font-weight: 800; font-size: 14px; color: var(--ter); }
+.delta.up { color: var(--green); } .delta.dn { color: var(--red); }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0; }
+.stats div { padding: 10px 8px; border-radius: 14px; background: var(--s1); text-align: center; }
+.stats small { display: block; color: var(--ter); font-size: 12px; font-weight: 600; }
+.stats b { font-size: 17px; }
+.seg { display: flex; gap: 6px; margin: 8px 0; }
+.seg button { flex: 1; min-height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--s1); color: var(--sec); font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; }
+.seg button.on { background: var(--acc); color: var(--ink); border-color: var(--acc); }
+.chart.big { padding: 10px; }
+.chart .grid { stroke: var(--line); stroke-width: 1; } .chart .area { fill: color-mix(in srgb, var(--acc) 12%, transparent); }
+.chart .cursor { stroke: var(--ter); stroke-dasharray: 3 3; } .chart circle.sel { fill: #fff; stroke: var(--acc); stroke-width: 3; } .chart circle.pr { fill: var(--amber); }
+.chart circle.hit { fill: transparent; cursor: pointer; }
+.readout { display: grid; gap: 2px; margin: 0 0 16px; padding: 12px 14px; border-radius: 16px; background: var(--s1); }
+.readout span { font-size: 18px; font-weight: 700; } .readout small { color: var(--sec); } .readout em { color: var(--amber); font-style: normal; font-weight: 800; font-size: 13px; }
+.atype { display: flex; flex-wrap: wrap; gap: 8px; }
+.atype button { min-height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); background: var(--s1); color: var(--text); font: inherit; font-weight: 700; cursor: pointer; }
+.atype button.on { background: var(--acc); color: var(--ink); border-color: var(--acc); }
+.al li { display: flex; align-items: center; gap: 8px; }
+.al-row { flex: 1; text-align: left; background: none; border: 0; color: var(--text); font: inherit; padding: 6px 0; cursor: pointer; }
+.al-row small { display: block; color: var(--sec); font-size: 13px; }
