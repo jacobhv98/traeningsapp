@@ -77,10 +77,22 @@ export const sortKey = (s) => (s.date ? toDate(s.date).getTime() : 0) + (s.week 
  * history: liste fra historyFor() (nyeste først), variant: { text } fra programmet, block: 'std'|'hyp'|'deload'
  * Returnér en kort tekst (fx "37,5 × 6") eller null for intet forslag.
  *
- * TODO (Jacob): skriv din progressionsregel her (5-10 linjer). Se forklaringen i chatten.
+ * Standardregel (dobbeltprogression, kan rettes): ramte ALLE sæt øverste rep-mål sidst,
+ * så +2,5 kg og start forfra ved nederste rep-mål. Ellers samme vægt, sigt efter +1 rep.
+ * Deload: ca. 60 % af sidste vægt.
  */
 export function suggestNext(history, variant, block) {
-  return null;
+  const last = history[0]?.entry.sets?.filter(x => x.kg > 0 && x.reps > 0);
+  if (!last || !last.length) return null;
+  const { repLo, repHi } = parseTarget(variant?.text || '');
+  const top = Math.max(...last.map(x => +x.kg));
+  const fmt = (n) => String(n).replace('.', ',');
+  if (block === 'deload') return `Deload: ca. ${fmt(Math.round(top * 0.6 / 2.5) * 2.5)} kg, let og kontrolleret`;
+  if (!repHi || !repLo) return null;
+  const atTop = last.filter(x => +x.kg === top);
+  if (atTop.every(x => +x.reps >= repHi)) return `${fmt(top + 2.5)} kg × ${repLo}`;
+  const min = Math.min(...atTop.map(x => +x.reps));
+  return `${fmt(top)} kg × ${Math.min(min + 1, repHi)}`;
 }
 
 // ---------- Synk: flet to datasæt pr. post (nyeste updatedAt vinder) ----------
