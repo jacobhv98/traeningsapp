@@ -132,4 +132,5 @@ export function queueSync(delay = 2500) {
 }
 addEventListener('online', () => runSync());
 addEventListener('offline', () => setStatus('offline'));
-document.addEventListener('visibilitychange', () => { if (cfg.token && cfg.dirty) runSync(); else if (cfg.token && document.visibilityState === 'visible') runSync(); });
+// Ingen ekstra netværkskald ved hvert faneskift: synk kun ved ændringer, eller hvis sidste synk er over 10 min gammel.
+document.addEventListener('visibilitychange', () => { if (!cfg.token) return; if (cfg.dirty) runSync(); else if (document.visibilityState === 'visible' && (!cfg.lastSync || Date.now() - new Date(cfg.lastSync) > 600000)) runSync(); });

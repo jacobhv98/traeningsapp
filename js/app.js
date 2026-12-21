@@ -34,7 +34,7 @@ const block = () => L.activeBlock(data.cycle, week());
 let rest = JSON.parse(localStorage.getItem('traening.rest') || 'null'); // { until, exId, setIdx }
 let tick = null;
 let wl = null, audioCtx = null;
-const wake = async () => { if (wl || !('wakeLock' in navigator)) return; try { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); } catch {} };
+const wake = async () => { if (wl || !cfg.wake || !('wakeLock' in navigator)) return; try { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); } catch {} };
 const unwake = () => { try { wl?.release(); } catch {} wl = null; };
 const unlockAudio = () => { try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch {} };
 const beep = () => { try { if (!audioCtx) return; const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.18; o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.28); } catch {} };
@@ -50,7 +50,7 @@ function render() {
   (routes[name] || home)(...args);
   document.body.dataset.view = name || 'home';
   if (name === 'pas') wake(); else unwake();
-  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === ({ program: 'mere', indstillinger: 'mere', opvarmning: '', faerdig: '' }[name] ?? (name || ''))));
+  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === ({ program: 'mere', indstillinger: 'mere', opvarmning: '', faerdig: '', pas: '' }[name] ?? (name || ''))));
   window.scrollTo(0, 0);
 }
 const go = (h) => { if (location.hash === h) render(); else location.hash = h; };
@@ -221,6 +221,7 @@ function warmup() {
   </section>`;
 }
 acts.wu = ({ i }) => { const s = active(); s.warmupDone[i] = !s.warmupDone[i]; upsert('sessions', s); render(); };
+acts.toggleWake = () => { cfg.wake = !cfg.wake; saveCfg(); if (!cfg.wake) unwake(); render(); };
 acts.wuStart = () => go('#/pas');
 acts.wuSkip = () => { const s = active(); if (!s.warmupDone.some(Boolean)) { s.warmupSkipped = true; upsert('sessions', s); } go('#/pas'); };
 
@@ -319,7 +320,7 @@ function session() {
     })()}</div>
     <div class="sheet-actions"><button type="button" class="btn primary" data-act="finish">Afslut pas</button><button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div>
   </div></dialog>
-  <div class="syncline">${syncChip()}</div>
+  ${['error', 'offline'].includes(syncStatus.state) ? `<div class="syncline">${syncChip()}</div>` : ''}
   <div class="prog">${s.entries.map((e, i) => `<button class="${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''} ${e.skipped ? 'skip' : ''}" data-act="jump" data-i="${i}" aria-label="${esc(e.name)}"></button>`).join('')}</div>
 
   <section class="ex">
@@ -329,9 +330,9 @@ function session() {
     ${target && !goalAi && target.text ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
     ${partner >= 0 ? `<div class="chips"><button class="chip ss" data-act="jump" data-i="${partner}">${icon('link')} Superset: ${esc(label(s.entries[partner]))}</button></div>` : ''}
     ${goalSets.length ? `<div class="goal ${goalAi ? 'ai' : ''}">
-      <b class="goal-h">${goalAi ? `Din træner, uge ${target.week ?? L.weekInCycle(absWeek(), data.cycle.length)}` : 'Mål i dag, appens regel (ingen AI-mål endnu)'}</b>
-      <ol class="goal-l">${goalSets.map((x, i) => `<li><span>Sæt ${i + 1}</span><b>${x.kg ? kgTxt(x.kg) + ' kg × ' : ''}${x.reps}${x.kg ? '' : ' reps'}</b></li>`).join('')}</ol>
-      <small>${esc(goalAi ? (target.text || '') : (sugg?.why || ''))}</small>
+      <b class="goal-h">${goalAi ? `Din træner, uge ${target.week ?? L.weekInCycle(absWeek(), data.cycle.length)} (kg × reps)` : 'Mål i dag (kg × reps)'}</b>
+      <ol class="goal-l">${goalSets.map((x, i) => `<li><span>Sæt ${i + 1}</span><b>${x.kg ? kgTxt(x.kg) + '×' : ''}${x.reps}</b></li>`).join('')}</ol>
+      <small>${esc(goalAi ? (target.text || '') : ('Appens forslag: ' + (sugg?.why || '')))}</small>
     </div>` : ''}
     ${entry.skipped ? '<p class="note-line red">Sprunget over i dag</p>' : ''}
 
@@ -431,7 +432,7 @@ function session() {
   const nm = app.querySelector('.ex-name');
   if (nm) { let x0 = 0, y0 = 0; nm.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
     nm.addEventListener('touchend', (e) => { const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; if (Math.abs(dx) > 60 && Math.abs(dy) < 40) acts.move({ d: dx < 0 ? 1 : -1 }); }, { passive: true }); }
-  if (entry.sets.length) requestAnimationFrame(() => app.querySelector('.sr.nx')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  if (entry.sets.length) requestAnimationFrame(() => app.querySelector('.sr.nx')?.scrollIntoView({ block: 'center', behavior: 'auto' }));
 }
 const shortName = (n) => (n.length > 22 ? n.slice(0, 20) + '…' : n);
 const fmtRest = (sec) => (sec >= 60 ? `${Math.floor(sec / 60)}${sec % 60 ? `:${String(sec % 60).padStart(2, '0')}` : ''} min` : `${sec} sek`);
@@ -447,7 +448,7 @@ function startTick() {
     const c = $('#clock'); if (c) c.textContent = clockText();
   }, 1000);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && location.hash.startsWith('#/pas')) render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && location.hash.startsWith('#/pas') && rest) render(); });
 
 const num = (v) => parseFloat(String(v ?? '').replace(',', '.'));
 acts.done = ({ i }) => {
@@ -938,6 +939,9 @@ function settings() {
       <button class="btn primary wide">Gem og synk</button>
     </form>
     ${syncBox()}
+    <h2 class="h2">Strøm</h2>
+    <button class="btn wide tgl ${cfg.wake ? 'on' : ''}" data-act="toggleWake" aria-pressed="${!!cfg.wake}"><span>Hold skærmen tændt under pas</span><b>${cfg.wake ? 'Til' : 'Fra'}</b></button>
+    <p class="muted">Fra som standard: skærmen er det der bruger mest strøm. Til, hvis du vil se pausetimeren uden at røre telefonen.</p>
     <h2 class="h2">Backup</h2>
     <div class="row"><button class="btn" data-act="export">Eksportér JSON</button>
     <label class="btn">Importér JSON<input type="file" id="imp" accept="application/json" hidden></label></div>

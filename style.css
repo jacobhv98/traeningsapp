@@ -439,3 +439,28 @@ body { background: radial-gradient(110% 38% at 50% -6%, rgba(255,106,61,.13), tr
 .cd u.pas { background: var(--acc); color: var(--ink); } .cd u.akt { background: var(--teal); color: var(--ink); }
 .cd.today { border-color: var(--acc); } .cd.sel { background: var(--s2); box-shadow: 0 0 0 2px var(--text) inset; }
 .cal-sum { margin: 10px 0 0; }
+
+/* ---- Strøm og læsbarhed (v19) ---- */
+html, body { background: var(--bg); }
+body { background-image: none; }
+.tabs { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--bg); }
+.exbar { -webkit-backdrop-filter: none; backdrop-filter: none; background: linear-gradient(transparent, var(--bg) 35%); border-top: 0; }
+/* Fanerne er synlige i pas, så du kan skifte uden at forlade passet */
+body[data-view="pas"] .tabs { display: grid; }
+body[data-view="pas"] { padding-bottom: calc(var(--tabh) + 92px); }
+.exbar { bottom: var(--tabh); padding-bottom: 12px; }
+.restbar { bottom: calc(var(--tabh) + 84px); }
+/* Sæt-rækker: ingen overløb, tydeligt nummer */
+.sr { grid-template-columns: 26px minmax(0, 1fr) 56px; gap: 8px; padding: 12px 12px 12px 8px; margin-bottom: 8px; border-top: 1px solid var(--line); }
+.sr .n { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--s2); font-size: 13px; color: var(--sec); }
+.sr.nx .n { background: var(--acc); color: var(--ink); } .sr.d .n { background: color-mix(in srgb, var(--green) 25%, var(--s2)); color: var(--green); }
+.pv { color: var(--sec); }
+/* Mål: kompakt række */
+.goal-l { grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); gap: 6px; }
+.goal-l li { padding: 6px 8px; } .goal-l li span { font-size: 12px; } .goal-l li b { font-size: 16px; }
+.goal small { margin-top: 8px; line-height: 1.35; }
+.tgl { display: flex; justify-content: space-between; } .tgl b { color: var(--ter); } .tgl.on b { color: var(--green); }
+.ex-name { font-size: 32px; }
+.inp { font-size: 34px; } .nums { gap: 3px; } .nums .u { font-size: 12px; } .nums .x { font-size: 16px; margin: 0 2px; }
+.sr { grid-template-columns: 26px minmax(0, 1fr) 52px; } .ck { width: 52px; height: 52px; }
+@media (max-width: 350px) { .inp { font-size: 28px; } .nums .u { font-size: 11px; } .sr { padding-right: 8px; } .ck { width: 46px; height: 46px; } .sr { grid-template-columns: 24px minmax(0, 1fr) 46px; } }
