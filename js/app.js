@@ -18,6 +18,12 @@ const kgTxt = (n) => (n == null ? '–' : String(+n.toFixed(2)).replace('.', ','
 const DAYS = ['søndag', 'mandag', 'tirsdag', 'onsdag', 'torsdag', 'fredag', 'lørdag'];
 const BLOCK = { std: 'Standard', hyp: 'Hypertrofi-blok', deload: 'Deload' };
 const passById = (id) => data.program.passes.find(p => p.id === id);
+// Bogstavkode som i arket: afsnitsbogstav fra gruppen + nummer hvis gruppen har flere (D1, D2)
+const letterOf = (p, ex) => { const g = ex.group || ''; const L = g.trim()[0] || ''; const same = p.exercises.filter(x => (x.group || '') === g); return L ? L + (same.length > 1 ? same.indexOf(ex) + 1 : '') : ''; };
+const pairOf = (p, ex) => {
+  if (ex.ssWith) { const o = p.exercises.find(x => x.id === ex.ssWith); return o ? { first: ex, second: o } : null; }
+  const f = p.exercises.find(x => x.ssWith === ex.id); return f ? { first: f, second: ex } : null;
+};
 const exById = (id) => { for (const p of data.program.passes) for (const e of p.exercises) if (e.id === id) return e; return null; };
 const active = () => data.sessions.find(s => s.status === 'active' && !s.deleted);
 const week = () => L.currentWeek(data.cycle);
@@ -193,7 +199,11 @@ function session() {
     const v = i === nx ? (i === 0 ? sugg?.[f] ?? prev[0]?.[f] : entry.sets[i - 1]?.[f]) : prev[i]?.[f];
     return show(v ?? prev[prev.length - 1]?.[f] ?? (f === 'reps' ? tgt.repLo : ''));
   };
-  const partner = ex.ssWith ? (p.exercises.find(x => x.id === ex.ssWith) && s.entries.findIndex(e => e.exerciseId === ex.ssWith)) : -1;
+  const pair = ex.id ? pairOf(p, ex) : null;
+  const other = pair ? (pair.first === ex ? pair.second : pair.first) : null;
+  const partner = other ? s.entries.findIndex(e => e.exerciseId === other.id) : -1;
+  const code = (e) => { const x = exById(e.exerciseId); const q = passById(s.passId); return x && q ? letterOf(q, x) : ''; };
+  const label = (e) => `${code(e) ? code(e) + ' ' : ''}${e.name}`;
 
   app.innerHTML = `
   <header class="top">
@@ -211,23 +221,41 @@ function session() {
       <button type="button" class="btn danger" data-act="cancel">Slet dette pas</button>
       <button type="button" class="btn ghost" data-act="closeSheets">Fortsæt træning</button>
     </div></div></dialog>
+  <dialog class="sheet" id="sspick"><div class="sheet-in">
+    <h2>Superset med ${esc(label(entry))}</h2>
+    <p class="cuetext">Du laver et sæt af hver på skift. Pausen kommer efter det andet sæt.</p>
+    <div class="ovl">${s.entries.map((e, i) => i === idx ? '' : `<button type="button" class="ov ${i === partner ? 'cur' : ''}" data-act="ssSet" data-i="${i}"><span class="ov-st">${icon('link')}</span><span class="ov-main"><b>${esc(label(e))}</b></span></button>`).join('')}</div>
+    <div class="sheet-actions">${partner >= 0 ? '<button type="button" class="btn danger" data-act="ssClear">Fjern superset</button>' : ''}<button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div>
+  </div></dialog>
   <dialog class="sheet" id="overview"><div class="sheet-in">
     <h2>${esc(p.name)}, alle øvelser</h2>
-    <div class="ovl">${s.entries.map((e, i) => { const x = exById(e.exerciseId); const sp = x?.ssWith && s.entries.some(y => y.exerciseId === x.ssWith); return `<button type="button" class="ov ${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''}" data-act="jumpClose" data-i="${i}"><span class="ov-st">${e.skipped ? '–' : e.sets.length ? icon('check') : i + 1}</span><span class="ov-main"><b>${esc(e.name)}</b><small>${e.skipped ? 'Sprunget over' : e.sets.length ? `${e.sets.length} sæt logget` : 'Ikke startet'}${sp ? ' · superset' : ''}${x?.pause ? ' · ' + esc(x.pause.name) : ''}</small></span></button>`; }).join('')}</div>
+    <div class="ovl">${(() => {
+      const q = p; const out = []; const used = new Set();
+      const row = (e, i) => { const x = exById(e.exerciseId); return `<button type="button" class="ov ${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''}" data-act="jumpClose" data-i="${i}"><span class="ov-st">${e.skipped ? '–' : e.sets.length ? icon('check') : i + 1}</span><span class="ov-main"><b>${esc(label(e))}</b><small>${e.skipped ? 'Sprunget over' : e.sets.length ? `${e.sets.length} sæt logget` : 'Ikke startet'}${x?.pause ? ' · ' + esc(x.pause.name) : ''}</small></span></button>`; };
+      s.entries.forEach((e, i) => {
+        if (used.has(i)) return;
+        const x = exById(e.exerciseId); const pr = x ? pairOf(q, x) : null;
+        const oid = pr ? (pr.first === x ? pr.second.id : pr.first.id) : null; const j = oid ? s.entries.findIndex(y => y.exerciseId === oid) : -1;
+        if (j >= 0 && !used.has(j)) { const [a1, b1] = i < j ? [i, j] : [j, i]; used.add(a1); used.add(b1); out.push(`<div class="ovpair"><small>Superset, på skift</small>${row(s.entries[a1], a1)}${row(s.entries[b1], b1)}</div>`); }
+        else { used.add(i); out.push(row(e, i)); }
+      });
+      return out.join('');
+    })()}</div>
     <div class="sheet-actions"><button type="button" class="btn primary" data-act="finish">Afslut pas</button><button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div>
   </div></dialog>
   <div class="syncline">${syncChip()}</div>
   <div class="prog">${s.entries.map((e, i) => `<button class="${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''} ${e.skipped ? 'skip' : ''}" data-act="jump" data-i="${i}" aria-label="${esc(e.name)}"></button>`).join('')}</div>
 
   <section class="ex">
-    <h1 class="ex-name">${esc(entry.name)}</h1>
-    <div class="vars">${['std', 'hyp', 'deload'].map(k => ex.variants?.[k]?.text ? `<div class="v ${(s.block === k) ? 'on' : ''}"><b>${{ std: 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}<div class="v"><b>Pause</b><span>${ex.restSec ? fmtRest(ex.restSec) : partner >= 0 ? 'ingen, videre til partner' : 'ingen'}</span></div></div>
+    <h1 class="ex-name">${code(entry) ? `<span class="code">${esc(code(entry))}</span>` : ''}${esc(entry.name)}</h1>
+    <div class="vars">${['std', 'hyp', 'deload'].map(k => ex.variants?.[k]?.text ? `<div class="v ${(s.block === k) ? 'on' : ''}"><b>${{ std: 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}${partner >= 0 ? `<div class="v"><b>Runde</b><span>${Math.min(entry.sets.length + 1, tgt.sets || 3)} af ${tgt.sets || 3}, ${esc(label(entry))} og ${esc(label(s.entries[partner]))} på skift</span></div>` : ''}<div class="v"><b>Pause</b><span>${pair && pair.first === ex && partner >= 0 ? 'ingen, videre til ' + esc(code(s.entries[partner]) || 'partner') : ex.restSec ? fmtRest(ex.restSec) : 'ingen'}</span></div></div>
     ${entry.swappedFrom ? `<p class="note-line amber">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `: ${esc(entry.swapNote)}` : ''}</p>` : ''}
     ${target ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
     <div class="chips">
       <button class="chip" data-act="openSwap">${icon('swap')} Udskift øvelse</button>
       <button class="chip" data-act="openMore">${icon('dots')} Note</button>
-      ${ex.ssWith && partner >= 0 ? `<button class="chip ss" data-act="jump" data-i="${partner}">${icon('link')} Superset: ${esc(s.entries[partner].name)}</button>` : ex.restSec === 0 ? '<span class="chip ghost">Superset: vælg partner under Program</span>' : ''}
+      ${partner >= 0 ? `<button class="chip ss" data-act="jump" data-i="${partner}">${icon('link')} Superset: ${esc(label(s.entries[partner]))}</button>` : ''}
+      <button class="chip ${partner >= 0 ? '' : 'ghost'}" data-act="openSs">${icon('link')} ${partner >= 0 ? 'Ret superset' : 'Superset…'}</button>
     </div>
     ${sugg ? `<button class="goal" data-act="why">Mål i dag ${kgTxt(sugg.kg)} kg × ${sugg.reps}<small>${esc(sugg.why)}</small></button>` : ''}
     ${entry.skipped ? '<p class="note-line red">Sprunget over i dag</p>' : ''}
@@ -300,7 +328,7 @@ function session() {
   </div>` : ''}
   <nav class="exbar">
     <button class="btn icon" data-act="move" data-d="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Forrige øvelse">${icon('chevl')}</button>
-    ${isLast ? '<button class="btn primary" data-act="finish">Afslut pas</button>' : `<button class="btn primary" data-act="move" data-d="1"><span>Næste</span><small>${esc(s.entries[idx + 1].name)}</small></button>`}
+    ${isLast ? '<button class="btn primary" data-act="finish">Afslut pas</button>' : `<button class="btn primary" data-act="move" data-d="1"><span>Næste</span><small>${esc(label(s.entries[idx + 1]))}</small></button>`}
   </nav>`;
 
   // Skriv kg og reps: sættet afkrydses automatisk, når begge er udfyldt (ved Enter/forlad felt, eller kort pause i skrivning).
@@ -350,11 +378,17 @@ acts.done = ({ i }) => {
   entry.sets.push({ kg, reps }); delete entry.draft?.[i]; entry.skipped = undefined;
   upsert('sessions', s);
   const ex = exById(entry.exerciseId);
-  if (ex?.ssWith && !ex.restSec) {
-    const j = s.entries.findIndex(e => e.exerciseId === ex.ssWith);
-    if (j >= 0) { s.cursor = j; upsert('sessions', s); toast('Superset: nu ' + s.entries[j].name); return render(); }
-  }
-  if (ex?.restSec) { rest = { until: Date.now() + ex.restSec * 1000, exId: entry.exerciseId, setIdx: entry.sets.length - 1 }; localStorage.setItem('traening.rest', JSON.stringify(rest)); }
+  const pr = ex ? pairOf(passById(s.passId), ex) : null;
+  const oEx = pr ? (pr.first === ex ? pr.second : pr.first) : null;
+  const j = oEx ? s.entries.findIndex(e => e.exerciseId === oEx.id) : -1;
+  const live = j >= 0 && !s.entries[j].skipped;
+  if (live && pr.first === ex) { s.cursor = j; upsert('sessions', s); toast(`Superset: nu ${s.entries[j].name}`); return render(); }
+  const secs = ex?.restSec || (live ? pr.first.restSec : 0);
+  if (secs) {
+    const restOn = live ? pr.first.id : entry.exerciseId;
+    rest = { until: Date.now() + secs * 1000, exId: restOn, setIdx: entry.sets.length - 1 }; localStorage.setItem('traening.rest', JSON.stringify(rest));
+    if (live) { s.cursor = j; upsert('sessions', s); }
+  } else if (live) { s.cursor = j; upsert('sessions', s); }
   render();
 };
 acts.undo = ({ i }) => {
@@ -374,6 +408,16 @@ acts.pz = ({ v }) => {
 acts.endrest = () => { rest = null; localStorage.removeItem('traening.rest'); render(); };
 acts.openMore = () => $('#more').showModal();
 acts.openLeave = () => $('#leave').showModal();
+acts.openSs = () => $('#sspick').showModal();
+const clearLinks = (q, ids) => q.exercises.forEach(x => { if (ids.includes(x.id) || ids.includes(x.ssWith)) delete x.ssWith; });
+acts.ssSet = ({ i }) => {
+  const s = active(), q = passById(s.passId), a = exById(s.entries[s.cursor || 0].exerciseId), b = exById(s.entries[+i].exerciseId);
+  if (!a || !b) return;
+  clearLinks(q, [a.id, b.id]);
+  const [f, g] = q.exercises.indexOf(a) < q.exercises.indexOf(b) ? [a, b] : [b, a];
+  f.ssWith = g.id; acts.closeSheets(); saveProgram(); toast('Superset gemt'); render();
+};
+acts.ssClear = () => { const s = active(), q = passById(s.passId), a = exById(s.entries[s.cursor || 0].exerciseId); clearLinks(q, [a.id]); acts.closeSheets(); saveProgram(); toast('Superset fjernet'); render(); };
 acts.openOverview = () => $('#overview').showModal();
 acts.closeSheets = () => app.querySelectorAll('dialog[open]').forEach(d => d.close());
 acts.openSwap = () => { $('#more').showModal(); setTimeout(() => $('#swapname')?.focus(), 60); };

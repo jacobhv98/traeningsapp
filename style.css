@@ -261,3 +261,8 @@ details.pz[open] .pz-open { transform: rotate(180deg); }
 .pz-body p { margin: 0; font-size: 15px; line-height: 1.5; }
 @media (prefers-reduced-motion: reduce) { .pz-open { transition: none; } }
 details.pz { display: block; }
+
+/* v12: bogstavkoder og superset-par */
+.ex-name .code { display: inline-block; margin-right: 10px; padding: 2px 10px; border-radius: 12px; background: var(--s2); color: var(--acc); font-size: 22px; letter-spacing: -.02em; vertical-align: middle; }
+.ovpair { display: grid; gap: 6px; padding: 8px; border-radius: 20px; border: 1px solid var(--amber); background: color-mix(in srgb, var(--amber) 7%, transparent); }
+.ovpair > small { color: var(--amber); font-weight: 800; font-size: 12px; padding: 0 6px; }
