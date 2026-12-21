@@ -135,3 +135,31 @@ export function mergeData(local, remote) {
     activities: mergeList(local.activities, remote.activities),
   };
 }
+
+// ---------- CSV til analyse (AI/regneark). Bruges af appen ved synk og af export-csv.mjs ----------
+const q = (v) => (v == null ? '' : /[",;\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+const row = (a) => a.map(q).join(';');
+const r1 = (x) => (x ? Math.round(x * 10) / 10 : '');
+export function toCsv(d) {
+  const passName = (id) => d.program.passes.find(p => p.id === id)?.name || '';
+  const done = d.sessions.filter(s => !s.deleted && s.status !== 'active');
+  const sets = [row(['dato', 'uge_nr', 'uge_i_cyklus', 'blok', 'pas', 'pas_navn', 'oevelse_id', 'oevelse', 'byttet_fra', 'saet_nr', 'kg', 'reps', 'e1rm_kg', 'volumen_kg', 'pauseoevelse_udfoert', 'mobilitet_saet', 'note_oevelse', 'note_pas', 'kilde', 'session_id'])];
+  const sess = [row(['session_id', 'dato', 'start', 'slut', 'varighed_min', 'pas', 'pas_navn', 'uge_nr', 'uge_i_cyklus', 'blok', 'oevelser_logget', 'saet', 'volumen_kg', 'opvarmning_udfoert', 'opvarmning_total', 'opvarmning_sprunget_over', 'mobilitet_saet', 'note', 'kilde'])];
+  for (const s of done) {
+    const kilde = s.imported ? 'importeret' : 'app';
+    let nSets = 0, vol = 0, logged = 0, mob = 0;
+    for (const e of s.entries) {
+      mob += e.mobDone || 0;
+      if (!e.sets.length) { if (e.note || e.skipped) sets.push(row([s.date, s.weekNo, s.week, s.block, s.passId, passName(s.passId), e.exerciseId, e.name, e.swappedFrom, '', '', '', '', '', '', e.mobDone ?? '', e.skipped ? 'SPRUNGET OVER ' + (e.note || '') : e.note, s.note, kilde, s.id])); continue; }
+      logged++;
+      e.sets.forEach((x, i) => { const v = (+x.kg || 0) * (+x.reps || 0); nSets++; vol += v;
+        sets.push(row([s.date, s.weekNo, s.week, s.block, s.passId, passName(s.passId), e.exerciseId, e.name, e.swappedFrom, i + 1, x.kg, x.reps, r1(e1rm(+x.kg, +x.reps)), Math.round(v), e.pauseDone?.[i] ?? '', i === 0 ? (e.mobDone ?? '') : '', i === 0 ? e.note : '', i === 0 ? s.note : '', kilde, s.id])); });
+    }
+    const wu = (s.warmupDone || []).filter(Boolean).length, wuTot = d.program.passes.find(p => p.id === s.passId)?.warmup?.length || '';
+    const mins = s.startedAt && s.finishedAt ? Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) : '';
+    sess.push(row([s.id, s.date, s.startedAt, s.finishedAt, mins, s.passId, passName(s.passId), s.weekNo, s.week, s.block, logged, nSets, Math.round(vol), s.imported ? '' : wu, s.imported ? '' : wuTot, s.warmupSkipped ? 'ja' : '', mob || '', s.note, kilde]));
+  }
+  const acts = [row(['dato', 'type', 'minutter', 'km', 'tempo_min_pr_km', 'kcal', 'gns_puls', 'note', 'id'])];
+  for (const a of d.activities.filter(a => !a.deleted)) acts.push(row([a.date, a.type, a.minutes, a.km, a.km && a.minutes ? (a.minutes / a.km).toFixed(2) : '', a.kcal, a.hr, a.note, a.id]));
+  return { 'sets.csv': '\ufeff' + sets.join('\n'), 'sessions.csv': '\ufeff' + sess.join('\n'), 'activities.csv': '\ufeff' + acts.join('\n') };
+}

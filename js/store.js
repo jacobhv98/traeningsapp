@@ -1,5 +1,5 @@
 // Lokal lagring (localStorage) + synk mod privat GitHub-repo via Contents API.
-import { mergeData, now } from './logic.js';
+import { toCsv, mergeData, now } from './logic.js';
 
 const KEY = 'traening.data.v1';
 const CFG = 'traening.cfg.v1';
@@ -41,8 +41,8 @@ function b64encode(s) {
 }
 const b64decode = (b) => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\n/g, '')), c => c.charCodeAt(0)));
 
-async function gh(method, body) {
-  const url = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.path}`;
+async function gh(method, body, path = cfg.path) {
+  const url = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${path}`;
   const res = await fetch(url, {
     method, cache: 'no-store',
     headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/vnd.github+json' },
@@ -90,6 +90,16 @@ export async function sync({ pushOnly = false } = {}) {
   const check = await gh('GET');
   const checked = check ? JSON.parse(b64decode(check.content)) : null;
   if (!verified(data, checked) && !verified(merged, checked)) throw new Error('Kunne ikke bekræfte, at data er gemt i skyen.');
+  // AI-klare tabeller ved siden af data.json (kun når intet pas er i gang; fejl her stopper ikke synk)
+  if (!pushOnly) {
+    try {
+      for (const [name, text] of Object.entries(toCsv(merged))) {
+        const cur = await gh('GET', undefined, name);
+        if (cur && b64decode(cur.content) === text) continue;
+        await gh('PUT', { message: `app: ${name} ${new Date().toLocaleDateString('da-DK')}`, content: b64encode(text), sha: cur?.sha }, name);
+      }
+    } catch { /* data.json er allerede gemt og bekræftet */ }
+  }
   // Midt i et pas beholdes lokale objekter, så et sæt du lige har skrevet ikke overskrives.
   if (!pushOnly) data = mergeData(data, merged);
   cfg.dirty = rev !== startRev;

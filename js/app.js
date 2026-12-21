@@ -125,7 +125,7 @@ function home() {
       <span class="lab">${a ? 'I gang' : 'Næste pas'}</span>
       <h2>${esc(hero.name)}</h2>
       ${heroInfo(hero)}
-      ${a ? '<a class="go" href="#/pas">Fortsæt passet</a>' : `<button class="go" data-act="start" data-pass="${hero.id}">Start pas</button>`}
+      ${a ? `<a class="go" href="${a.entries.every(e => !e.sets.length) && hero.warmup?.length && !a.warmupSkipped && !a.warmupDone.some(Boolean) ? '#/opvarmning' : '#/pas'}">Fortsæt passet</a>` : `<button class="go" data-act="start" data-pass="${hero.id}">Start pas</button>`}
     </article>`}
     <h3 class="h3">${allDone ? 'Vælg et pas til ekstra træning' : 'Vælg selv et andet pas'}<span class="cnt">${passes.length - undone.length} af ${passes.length} færdige</span></h3>
     <div class="rows">
@@ -190,7 +190,7 @@ acts.start = ({ pass }) => {
     entries: p.exercises.map(e => ({ exerciseId: e.id, name: e.name, sets: [], pauseDone: [], note: '' })), note: '',
   };
   upsert('sessions', s);
-  go('#/pas');
+  go(p.warmup?.length ? '#/opvarmning' : '#/pas');
 };
 // Kassér et pas i gang. Er der logget sæt, nævnes det, så intet forsvinder ved et uheld.
 function discard(s, question) {
@@ -205,18 +205,24 @@ acts.cancel = () => { const s = active(); acts.closeSheets(); if (discard(s, `Sl
 // ---------------- Opvarmning ----------------
 function warmup() {
   const s = active(); if (!s) return go('#/');
-  const p = passById(s.passId);
+  const p = passById(s.passId), list = p.warmup || [];
+  const n = list.filter((_, i) => s.warmupDone[i]).length;
   app.innerHTML = `<section class="pad">
     <p class="crumb">Pas ${esc(p.id)}: ${esc(p.name)}</p>
     <h1 class="display">Opvarmning</h1>
-    <ol class="checklist">${p.warmup.map((w, i) => `
-      <li><button class="check ${s.warmupDone[i] ? 'done' : ''}" data-act="wu" data-i="${i}">
-        <span class="box"></span><span><b>${esc(w.step)}</b><small>${esc(w.dose)}</small></span></button></li>`).join('')}
+    <p class="muted wu-sub">${p.focus ? esc(p.focus) + '. ' : ''}${n} af ${list.length} lavet</p>
+    <div class="wu-bar"><i style="width:${list.length ? Math.round(n / list.length * 100) : 0}%"></i></div>
+    <ol class="checklist wu">${list.map((w, i) => `
+      <li><button class="check ${s.warmupDone[i] ? 'done' : ''}" data-act="wu" data-i="${i}" aria-pressed="${!!s.warmupDone[i]}">
+        <span class="box">${s.warmupDone[i] ? icon('check') : ''}</span><span><b>${esc(w.step)}</b><small>${esc(w.dose)}</small></span></button></li>`).join('')}
     </ol>
-    <a class="btn primary wide" href="#/pas">Start første øvelse</a>
+    <button class="btn primary wide" data-act="wuStart">${n === list.length ? 'Start første øvelse' : 'Start øvelserne'}</button>
+    <button class="btn ghost wide" data-act="wuSkip">Spring opvarmning over</button>
   </section>`;
 }
 acts.wu = ({ i }) => { const s = active(); s.warmupDone[i] = !s.warmupDone[i]; upsert('sessions', s); render(); };
+acts.wuStart = () => go('#/pas');
+acts.wuSkip = () => { const s = active(); if (!s.warmupDone.some(Boolean)) { s.warmupSkipped = true; upsert('sessions', s); } go('#/pas'); };
 
 // ---------------- Session (én øvelse ad gangen) ----------------
 let pzKeepOpen = false;
@@ -655,7 +661,39 @@ const paceOf = (a) => { if (!a.km || !a.minutes) return ''; const t = a.minutes 
 acts.actType = ({ t }) => { actType = t; const el = $('#acttype'); if (el) el.value = t; document.querySelectorAll('.atype button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); };
 acts.editact = ({ id }) => { editAct = id; render(); window.scrollTo(0, 0); };
 acts.cancelact = () => { editAct = null; render(); };
+let actView = 'kal', calMonth = L.today().slice(0, 7), calSel = L.today();
+const MONTHS = ['januar', 'februar', 'marts', 'april', 'maj', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'december'];
+acts.actView = ({ v }) => { actView = v; render(); };
+acts.calMove = ({ d }) => { const [y, m] = calMonth.split('-').map(Number); const t = new Date(y, m - 1 + +d, 1); calMonth = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`; render(); };
+acts.calDay = ({ d }) => { calSel = d; render(); };
+const actSeg = () => `<div class="seg" role="group" aria-label="Visning"><button class="${actView === 'kal' ? 'on' : ''}" data-act="actView" data-v="kal">Kalender</button><button class="${actView === 'log' ? 'on' : ''}" data-act="actView" data-v="log">Registrér</button></div>`;
+function calEvents() {
+  const m = new Map(); const add = (d, e) => { if (d) (m.get(d) || m.set(d, []).get(d)).push(e); };
+  data.sessions.filter(s => s.status === 'done' && !s.deleted && !s.imported && s.date).forEach(s => {
+    const p = passById(s.passId), n = s.entries.reduce((k, e) => k + e.sets.length, 0);
+    add(s.date, { k: 'pas', l: s.passId, t: p?.name || `Pas ${s.passId}`, sub: `${n} sæt${s.startedAt && s.finishedAt ? ', ' + Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) + ' min' : ''}` });
+  });
+  data.activities.filter(a => !a.deleted).forEach(a => add(a.date, { k: 'akt', l: (a.type || '?')[0].toUpperCase(), t: a.type, sub: [a.km ? `${kgTxt(a.km)} km` : '', a.minutes ? `${a.minutes} min` : '', a.kcal ? `${a.kcal} kcal` : ''].filter(Boolean).join(', ') }));
+  return m;
+}
+function calendarView() {
+  const ev = calEvents(), [y, mo] = calMonth.split('-').map(Number);
+  const first = new Date(y, mo - 1, 1), lead = (first.getDay() + 6) % 7, days = new Date(y, mo, 0).getDate();
+  const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => `${calMonth}-${String(i + 1).padStart(2, '0')}`)];
+  const inMonth = [...ev].filter(([d]) => d.startsWith(calMonth));
+  const nP = inMonth.reduce((n, [, a]) => n + a.filter(e => e.k === 'pas').length, 0), nA = inMonth.reduce((n, [, a]) => n + a.filter(e => e.k === 'akt').length, 0);
+  const sel = ev.get(calSel) || [];
+  app.innerHTML = `<section class="pad"><h1 class="display">Aktivitet</h1>${actSeg()}
+    <div class="cal-h"><button class="btn icon small" data-act="calMove" data-d="-1" aria-label="Forrige måned">${icon('chevl')}</button><b>${MONTHS[mo - 1]} ${y}</b><button class="btn icon small" data-act="calMove" data-d="1" aria-label="Næste måned">${icon('chev')}</button></div>
+    <div class="cal-w">${['Ma', 'Ti', 'On', 'To', 'Fr', 'Lø', 'Sø'].map(x => `<span>${x}</span>`).join('')}</div>
+    <div class="cal">${cells.map(d => { if (!d) return '<i></i>'; const e = ev.get(d) || []; return `<button class="cd ${d === L.today() ? 'today' : ''} ${d === calSel ? 'sel' : ''}" data-act="calDay" data-d="${d}" aria-label="${d}${e.length ? ', ' + e.length + ' registreringer' : ''}"><span>${+d.slice(8)}</span><em>${e.slice(0, 3).map(x => `<u class="${x.k}">${esc(x.l)}</u>`).join('')}</em></button>`; }).join('')}</div>
+    <p class="muted cal-sum">${nP} pas og ${nA} aktiviteter i ${MONTHS[mo - 1]}</p>
+    <h2 class="h2">${fmtDate(calSel)}</h2>
+    <div class="hcards">${sel.map(x => `<div class="hcard slim"><div class="hc-top"><b>${esc(x.t)}</b><span class="pill ${x.k === 'pas' ? '' : 'up'}">${x.k === 'pas' ? 'Styrke' : 'Aktivitet'}</span></div><small class="muted">${esc(x.sub)}</small></div>`).join('') || '<p class="muted">Intet registreret denne dag.</p>'}</div>
+  </section>`;
+}
 function activity() {
+  if (actView === 'kal') return calendarView();
   const list = data.activities.filter(a => !a.deleted).sort((a, b) => (b.date + (b.createdAt || '')).localeCompare(a.date + (a.createdAt || '')));
   const cur = editAct ? data.activities.find(a => a.id === editAct) : null;
   const type = cur ? cur.type : actType;
@@ -663,7 +701,7 @@ function activity() {
   const ws = mon.toLocaleDateString('sv-SE');
   const wk = list.filter(a => a.date >= ws);
   const sum = (k) => wk.reduce((n, a) => n + (+a[k] || 0), 0);
-  app.innerHTML = `<section class="pad"><h1 class="display">Aktivitet</h1>
+  app.innerHTML = `<section class="pad"><h1 class="display">Aktivitet</h1>${actSeg()}
     <div class="stats"><div><small>Denne uge</small><b>${wk.length}</b></div><div><small>Km</small><b>${kgTxt(Math.round(sum('km') * 10) / 10)}</b></div><div><small>Minutter</small><b>${sum('minutes')}</b></div><div><small>Kalorier</small><b>${sum('kcal') || '–'}</b></div></div>
     <form id="actf" class="form">
       <div class="atype">${['Løb', 'Gåtur', 'Fodboldtræning', 'Cykling', 'Svømning'].map(t => `<button type="button" class="${type === t ? 'on' : ''}" data-act="actType" data-t="${t}">${t}</button>`).join('')}</div>
