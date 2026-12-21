@@ -86,13 +86,12 @@ export function suggestNext(history, variant, block) {
   if (!last || !last.length) return null;
   const { repLo, repHi } = parseTarget(variant?.text || '');
   const top = Math.max(...last.map(x => +x.kg));
-  const fmt = (n) => String(n).replace('.', ',');
-  if (block === 'deload') return `Deload: ca. ${fmt(Math.round(top * 0.6 / 2.5) * 2.5)} kg, let og kontrolleret`;
+  if (block === 'deload') return { kg: Math.round(top * 0.6 / 2.5) * 2.5, reps: repLo || last[0].reps, why: 'Deload: ca. 60 % af sidste vægt, let og kontrolleret' };
   if (!repHi || !repLo) return null;
   const atTop = last.filter(x => +x.kg === top);
-  if (atTop.every(x => +x.reps >= repHi)) return `${fmt(top + 2.5)} kg × ${repLo}`;
+  if (atTop.every(x => +x.reps >= repHi)) return { kg: top + 2.5, reps: repLo, why: `Alle sæt ramte ${repHi} reps sidst, så vægten stiger 2,5 kg` };
   const min = Math.min(...atTop.map(x => +x.reps));
-  return `${fmt(top)} kg × ${Math.min(min + 1, repHi)}`;
+  return { kg: top, reps: Math.min(min + 1, repHi), why: `Samme vægt som sidst, prøv én rep mere (mål ${repHi})` };
 }
 
 // ---------- Synk: flet to datasæt pr. post (nyeste updatedAt vinder) ----------
