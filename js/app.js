@@ -6,6 +6,8 @@ const app = $('#app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Tegnede ikoner (24px, 2px streg), samme stil overalt.
 const ICONS = {
+  list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.2 6.2l2.1 2.1M17.7 15.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 17.8l2.1-2.1M17.7 8.3l2.1-2.1"/>',
   swap: '<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
   chev: '<path d="M9 6l6 6-6 6"/>', chevl: '<path d="M15 6l-6 6 6 6"/>', chevd: '<path d="M6 9l6 6 6-6"/>', link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/>', dots: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
@@ -31,18 +33,24 @@ const block = () => L.activeBlock(data.cycle, week());
 
 let rest = JSON.parse(localStorage.getItem('traening.rest') || 'null'); // { until, exId, setIdx }
 let tick = null;
+let wl = null, audioCtx = null;
+const wake = async () => { if (wl || !('wakeLock' in navigator)) return; try { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); } catch {} };
+const unwake = () => { try { wl?.release(); } catch {} wl = null; };
+const unlockAudio = () => { try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch {} };
+const beep = () => { try { if (!audioCtx) return; const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.18; o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.28); } catch {} };
 
 // ---------------- Router ----------------
 const routes = {
   '': home, opvarmning: warmup, pas: session, historik: history, aktivitet: activity,
-  program: programView, indstillinger: settings,
+  program: programView, indstillinger: settings, mere: moreView, faerdig: doneView,
 };
 function render() {
   clearInterval(tick); tick = null;
   const [name, ...args] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   (routes[name] || home)(...args);
   document.body.dataset.view = name || 'home';
-  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === (name || '')));
+  if (name === 'pas') wake(); else unwake();
+  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === ({ program: 'mere', indstillinger: 'mere', opvarmning: '', faerdig: '' }[name] ?? (name || ''))));
   window.scrollTo(0, 0);
 }
 const go = (h) => { if (location.hash === h) render(); else location.hash = h; };
@@ -52,8 +60,37 @@ window.addEventListener('hashchange', render);
 const acts = {};
 app.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
+  unlockAudio();
   if (el) { ev.preventDefault(); acts[el.dataset.act]?.(el.dataset, el); }
 });
+
+// ---------------- Afslutning ----------------
+function doneView(id) {
+  const s = data.sessions.find(x => x.id === id); if (!s) return go('#/');
+  const p = passById(s.passId);
+  const nSets = s.entries.reduce((n, e) => n + e.sets.length, 0), vol = Math.round(s.entries.reduce((n, e) => n + e.sets.reduce((m, x) => m + (+x.kg || 0) * (+x.reps || 0), 0), 0));
+  const mob = s.entries.reduce((n, e) => n + (e.mobDone || 0), 0);
+  const mins = s.startedAt && s.finishedAt ? Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) : null;
+  const prs = s.entries.map(e => { const prior = L.historyFor(data, e.exerciseId, s.id).reduce((m, h) => Math.max(m, ...h.entry.sets.map(x => L.e1rm(x.kg, x.reps))), 0); const now = e.sets.reduce((m, x) => Math.max(m, L.e1rm(x.kg, x.reps)), 0); return prior > 0 && now > prior ? e.name : null; }).filter(Boolean);
+  const wk = sessionStorage.getItem('traening.wk');
+  app.innerHTML = `<section class="pad fin"><div class="fin-ic">${icon('check')}</div><h1 class="display">${esc(p?.name || 'Pas')} er gemt</h1>
+    ${wk ? `<p class="fin-wk">Uge ${wk} er færdig. Næste uge er klar.</p>` : ''}
+    <div class="stats two"><div><small>Sæt</small><b>${nSets}</b></div><div><small>Samlet løftet</small><b>${vol} kg</b></div><div><small>Tid</small><b>${mins ? mins + ' min' : '–'}</b></div><div><small>Mobilitet</small><b>${mob ? mob + ' sæt' : '–'}</b></div></div>
+    ${prs.length ? `<h2 class="h2">Nye rekorder</h2><div class="hcards">${prs.map(n => `<div class="hcard slim"><div class="hc-top"><b>${esc(n)}</b><span class="pill up">PR</span></div></div>`).join('')}</div>` : ''}
+    <div class="syncline">${syncChip()}</div>
+    <a class="btn primary wide" href="#/">Tilbage til forsiden</a>
+  </section>`;
+}
+
+// ---------------- Mere ----------------
+function moreView() {
+  app.innerHTML = `<section class="pad"><h1 class="display">Mere</h1>
+    <div class="menu">
+      <a class="mi" href="#/program"><span class="mi-ic">${icon('list')}</span><span class="mi-main"><b>Program</b><small>Ret pas, øvelser og pauseøvelser</small></span><span class="mi-go">${icon('chev')}</span></a>
+      <a class="mi" href="#/indstillinger"><span class="mi-ic">${icon('gear')}</span><span class="mi-main"><b>Indstillinger</b><small>Uge, blok og synkronisering</small></span><span class="mi-go">${icon('chev')}</span></a>
+    </div>
+  </section>`;
+}
 
 // ---------------- Hjem ----------------
 function home() {
@@ -73,7 +110,7 @@ function home() {
   const dl = data.cycle.deloadWeek || 8;
   const peek = hero ? hero.exercises.slice(0, 4).map(e => `<li>${esc(e.name)}</li>`).join('') + (hero.exercises.length > 4 ? `<li class="more">+ ${hero.exercises.length - 4} øvelser</li>` : '') : '';
   app.innerHTML = `<section class="pad">
-    <header class="hd"><h1>Uge ${w}<small>af ${data.cycle.length}</small></h1><span class="pill ${b}">${BLOCK[b]}</span></header>
+    <header class="hd"><h1>Uge ${w}<small>af ${data.cycle.length}</small></h1><span class="hd-r"><a class="syncmini" href="#/mere" aria-label="Synk-status">${syncChip()}</a><span class="pill ${b}">${BLOCK[b]}</span></span></header>
     <div class="weeks" aria-label="Uge ${w} af ${data.cycle.length}">${Array.from({ length: data.cycle.length }, (_, i) => `<i class="${i + 1 < w ? 'past' : i + 1 === w ? 'now' : ''} ${i + 1 === dl ? 'dl' : ''}"></i>`).join('')}</div>
     ${prevDone ? `<article class="weekdone"><b>Uge ${L.weekInCycle(aw - 1, data.cycle.length)} er færdig</b><span>Nu er det uge ${w}. Alle pas er klar igen.</span></article>` : ''}
     ${allDone ? `<article class="hero ok"><span class="lab">Denne uge</span><h2>Alle pas er færdige</h2><p class="okp">${passes.length} af ${passes.length} gennemført. Godt arbejde.</p></article>` : `
@@ -88,7 +125,6 @@ function home() {
       ${rowsOf.map(p => { const d = doneIn(p.id); return `<button class="rw ${d ? 'ok' : ''}" data-act="start" data-pass="${p.id}"><span class="ltr">${esc(p.id)}</span><span class="rw-main"><b>${esc(p.name)}</b><small>${d ? `Gennemført ${fmtDate(d.date)}` : `${p.exercises.length} øvelser`}</small></span>${d ? `<span class="okmark">${icon('check')}</span>` : icon('chev')}</button>`; }).join('')}
       <a class="rw" href="#/aktivitet"><span class="ltr act">${icon('pulse')}</span><span class="rw-main"><b>${lastAct ? esc(lastAct.type) : 'Registrér aktivitet'}</b><small>${lastAct ? fmtDate(lastAct.date) + (lastAct.minutes ? `, ${lastAct.minutes} min` : '') : 'Løb, fodbold, gåtur'}</small></span>${icon('chev')}</a>
     </div>
-    ${syncBox()}
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
@@ -143,7 +179,7 @@ acts.start = ({ pass }) => {
   if (a && a.passId === pass) return go('#/pas');
   if (a && !discard(a, `Du har pas ${a.passId} i gang. Skift til ${p.name}?`)) return;
   const s = {
-    id: L.uid(), date: L.today(), passId: p.id, week: week(), block: block(), status: 'active', weekNo: absWeek(), cursor: 0, warmupDone: [],
+    id: L.uid(), date: L.today(), passId: p.id, week: week(), block: block(), status: 'active', startedAt: L.now(), weekNo: absWeek(), cursor: 0, warmupDone: [],
     entries: p.exercises.map(e => ({ exerciseId: e.id, name: e.name, sets: [], pauseDone: [], note: '' })), note: '',
   };
   upsert('sessions', s);
@@ -225,6 +261,7 @@ function session() {
     const v = i === nx ? (i === 0 ? sugg?.[f] ?? prev[0]?.[f] : entry.sets[i - 1]?.[f]) : prev[i]?.[f];
     return show(v ?? prev[prev.length - 1]?.[f] ?? (f === 'reps' ? tgt.repLo : ''));
   };
+  const priorBest = hist.reduce((m, h) => Math.max(m, ...h.entry.sets.map(x => L.e1rm(x.kg, x.reps))), 0);
   const pair = ex.id ? pairOf(p, ex) : null;
   const other = pair ? (pair.first === ex ? pair.second : pair.first) : null;
   const partner = other ? s.entries.findIndex(e => e.exerciseId === other.id) : -1;
@@ -274,15 +311,10 @@ function session() {
 
   <section class="ex">
     <h1 class="ex-name">${code(entry) ? `<span class="code">${esc(code(entry))}</span>` : ''}${esc(entry.name)}</h1>
-    <div class="vars">${['std', 'hyp', 'deload'].map(k => ex.variants?.[k]?.text ? `<div class="v ${(s.block === k) ? 'on' : ''}"><b>${{ std: 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}${partner >= 0 ? `<div class="v"><b>Runde</b><span>${Math.min(entry.sets.length + 1, tgt.sets || 3)} af ${tgt.sets || 3}, ${esc(label(entry))} og ${esc(label(s.entries[partner]))} på skift</span></div>` : ''}<div class="v"><b>Pause</b><span>${pair && pair.first === ex && partner >= 0 ? 'ingen, videre til ' + esc(code(s.entries[partner]) || 'partner') : ex.restSec ? fmtRest(ex.restSec) : 'ingen'}</span></div></div>
+    <div class="vars">${['std', 'hyp', 'deload'].map(k => ex.variants?.[k]?.text ? `<div class="v var ${(s.block === k) ? 'on' : ''}"><b>${{ std: 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}${partner >= 0 ? `<div class="v"><b>Runde</b><span>${Math.min(entry.sets.length + 1, tgt.sets || 3)} af ${tgt.sets || 3}, ${esc(label(entry))} og ${esc(label(s.entries[partner]))} på skift</span></div>` : ''}<div class="v"><b>Pause</b><span>${pair && pair.first === ex && partner >= 0 ? 'ingen, videre til ' + esc(code(s.entries[partner]) || 'partner') : ex.restSec ? fmtRest(ex.restSec) : 'ingen'}</span></div></div>
     ${entry.swappedFrom ? `<p class="note-line amber">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `: ${esc(entry.swapNote)}` : ''}</p>` : ''}
     ${target && !goalAi && target.text ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
-    <div class="chips">
-      <button class="chip" data-act="openSwap">${icon('swap')} Udskift øvelse</button>
-      <button class="chip" data-act="openMore">${icon('dots')} Note</button>
-      ${partner >= 0 ? `<button class="chip ss" data-act="jump" data-i="${partner}">${icon('link')} Superset: ${esc(label(s.entries[partner]))}</button>` : ''}
-      <button class="chip ${partner >= 0 ? '' : 'ghost'}" data-act="openSs">${icon('link')} ${partner >= 0 ? 'Ret superset' : 'Superset…'}</button>
-    </div>
+    ${partner >= 0 ? `<div class="chips"><button class="chip ss" data-act="jump" data-i="${partner}">${icon('link')} Superset: ${esc(label(s.entries[partner]))}</button></div>` : ''}
     ${goalSets.length ? `<div class="goal ${goalAi ? 'ai' : ''}">
       <b class="goal-h">${goalAi ? `Din træner, uge ${target.week ?? L.weekInCycle(absWeek(), data.cycle.length)}` : 'Mål i dag, appens regel (ingen AI-mål endnu)'}</b>
       <ol class="goal-l">${goalSets.map((x, i) => `<li><span>Sæt ${i + 1}</span><b>${x.kg ? kgTxt(x.kg) + ' kg × ' : ''}${x.reps}${x.kg ? '' : ' reps'}</b></li>`).join('')}</ol>
@@ -302,7 +334,7 @@ function session() {
               <span class="x">×</span>
               <input class="inp rp" inputmode="numeric" data-row="${i}" data-f="reps" value="${rowVal(i, 'reps') ?? ''}" placeholder="${ph(i, 'reps')}" aria-label="Reps, sæt ${i + 1}"><span class="u">reps</span>
             </div>
-            <span class="pv">${pv ? `Forrige ${kgTxt(pv.kg)} × ${pv.reps}` : 'Ingen tidligere'}</span>
+            <span class="pv">${done && priorBest > 0 && L.e1rm(entry.sets[i].kg, entry.sets[i].reps) > priorBest ? '<em class="prb">Ny rekord</em> ' : ''}${pv ? `Forrige ${kgTxt(pv.kg)} × ${pv.reps}` : 'Ingen tidligere'}</span>
           </div>
           <button class="ck" data-act="${done ? 'undo' : 'done'}" data-i="${i}" ${!done && !nx ? 'disabled' : ''} aria-label="${done ? 'Fortryd' : 'Udfør'} sæt ${i + 1}">${icon('check')}</button>
         </div>`; }).join('')}
@@ -339,6 +371,7 @@ function session() {
         <label class="field">Lavede en anden øvelse<input id="swapname" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Fx DB Bench Press"></label>
         <label class="field">Hvorfor<input id="swapwhy" value="${esc(entry.swapNote)}" placeholder="Valgfrit"></label>
         <div class="sheet-actions">
+          <button type="button" class="btn" data-act="openSsFrom">${icon('link')} ${partner >= 0 ? 'Ret superset' : 'Lav superset'}</button>
           <button class="btn primary" data-act="saveMore" value="save">Gem</button>
           ${entry.swappedFrom ? '<button class="btn" data-act="undoSwap" value="undo">Fortryd udskiftning</button>' : ''}
           <button class="btn" data-act="skipEx" value="skip">${entry.skipped ? 'Fortryd spring over' : 'Spring øvelsen over'}</button>
@@ -382,6 +415,10 @@ function session() {
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
   });
   if (resting) startTick();
+  const nm = app.querySelector('.ex-name');
+  if (nm) { let x0 = 0, y0 = 0; nm.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+    nm.addEventListener('touchend', (e) => { const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; if (Math.abs(dx) > 60 && Math.abs(dy) < 40) acts.move({ d: dx < 0 ? 1 : -1 }); }, { passive: true }); }
+  if (entry.sets.length) requestAnimationFrame(() => app.querySelector('.sr.nx')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
 }
 const shortName = (n) => (n.length > 22 ? n.slice(0, 20) + '…' : n);
 const fmtRest = (sec) => (sec >= 60 ? `${Math.floor(sec / 60)}${sec % 60 ? `:${String(sec % 60).padStart(2, '0')}` : ''} min` : `${sec} sek`);
@@ -393,7 +430,7 @@ function clockText() {
 function startTick() {
   tick = setInterval(() => {
     if (document.hidden) return;
-    if (!rest || rest.until <= Date.now()) { clearInterval(tick); rest = null; localStorage.removeItem('traening.rest'); navigator.vibrate?.(300); render(); return; }
+    if (!rest || rest.until <= Date.now()) { clearInterval(tick); rest = null; localStorage.removeItem('traening.rest'); navigator.vibrate?.(300); beep(); render(); return; }
     const c = $('#clock'); if (c) c.textContent = clockText();
   }, 1000);
 }
@@ -463,6 +500,7 @@ acts.endrest = () => { rest = null; localStorage.removeItem('traening.rest'); re
 acts.openMore = () => $('#more').showModal();
 acts.openLeave = () => $('#leave').showModal();
 acts.openSs = () => $('#sspick').showModal();
+acts.openSsFrom = () => { $('#more').close(); $('#sspick').showModal(); };
 const clearLinks = (q, ids) => q.exercises.forEach(x => { if (ids.includes(x.id) || ids.includes(x.ssWith)) delete x.ssWith; });
 acts.ssSet = ({ i }) => {
   const s = active(), q = passById(s.passId), a = exById(s.entries[s.cursor || 0].exerciseId), b = exById(s.entries[+i].exerciseId);
@@ -515,7 +553,7 @@ acts.finish = () => {
   const wBefore = absWeek();
   s.weekNo ||= wBefore; s.status = 'done'; s.finishedAt = L.now(); upsert('sessions', s);
   const wAfter = absWeek();
-  acts.endrest(); toast(wAfter > wBefore ? `Uge ${L.weekInCycle(wBefore, data.cycle.length)} færdig. Nu uge ${L.weekInCycle(wAfter, data.cycle.length)}` : 'Pas gemt'); go('#/'); autoSync().then(render);
+  acts.endrest(); sessionStorage.setItem('traening.wk', wAfter > wBefore ? String(L.weekInCycle(wBefore, data.cycle.length)) : ''); go('#/faerdig/' + s.id); autoSync();
 };
 
 // ---------------- Historik ----------------
@@ -540,15 +578,17 @@ function history(exId) {
   const mon = new Date(L.today() + 'T00:00:00'); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
   const actWk = data.activities.filter(x => !x.deleted && x.date >= mon.toLocaleDateString('sv-SE')).length;
   app.innerHTML = `<section class="pad hpage"><h1 class="display">Historik</h1>
+    <input id="hq" class="search" type="search" placeholder="Søg øvelse" aria-label="Søg øvelse" autocomplete="off">
     <div class="hsum"><div><b>${doneWk.length}</b><small>pas denne uge</small></div><div><b>${setsWk}</b><small>sæt logget</small></div><div><b>${actWk}</b><small>aktiviteter</small></div></div>
     ${data.program.passes.map(p => `<h2 class="h2">${esc(p.name)}</h2><div class="hcards">
       ${p.exercises.map(e => { const ser = seriesFor(e.id), vals = ser.map(q => METRICS.kg[2](q)).filter(v => v > 0), last = ser[ser.length - 1];
         const d = vals.length > 1 ? vals[vals.length - 1] - vals[vals.length - 2] : 0, best = vals.length ? Math.max(...vals) : 0;
-        return `<a class="hcard" href="#/historik/${e.id}"><div class="hc-top"><b>${esc(e.name)}</b>${vals.length > 1 && d ? `<span class="pill ${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${d > 0 ? '+' : ''}${kgTxt(d)}</span>` : ''}</div>
+        return `<a class="hcard" data-n="${esc(e.name.toLowerCase())}" href="#/historik/${e.id}"><div class="hc-top"><b>${esc(e.name)}</b>${vals.length > 1 && vals[vals.length - 1] === best ? '<span class="pill pr">PR</span>' : ''}${vals.length > 1 && d ? `<span class="pill ${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${d > 0 ? '+' : ''}${kgTxt(d)}</span>` : ''}</div>
           <div class="hc-body"><div class="hc-txt"><span>${last ? esc(L.fmtSets(last.sets) || '–') : '<i class="muted">Ingen data endnu</i>'}</span>${best ? `<small>Bedste ${kgTxt(best)} · ${ser.length} logninger</small>` : ''}</div>${spark(vals.slice(-8))}</div></a>`; }).join('')}
     </div>`).join('')}
     ${pastSessions()}
   </section>`;
+  $('#hq').addEventListener('input', (e) => { const q = e.target.value.trim().toLowerCase(); app.querySelectorAll('.hcard[data-n]').forEach(c => { c.hidden = !!q && !c.dataset.n.includes(q); }); });
 }
 function pastSessions() {
   const list = data.sessions.filter(s => s.status === 'done' && !s.deleted).sort((a, b) => L.sortKey(b) - L.sortKey(a)).slice(0, 12);
@@ -840,6 +880,7 @@ acts.delex = ({ p, e }) => {
 function settings() {
   const c = data.cycle;
   app.innerHTML = `<section class="pad"><h1 class="display">Indstillinger</h1>
+    <h2 class="h2">Uge og blok</h2>
     <form id="cf" class="form">
       <label>Denne uge er uge<select name="week">${Array.from({ length: c.length }, (_, i) => `<option ${i + 1 === week() ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>
       <label>Blok<select name="block"><option value="std">Standard</option><option value="hyp" ${c.block === 'hyp' ? 'selected' : ''}>Hypertrofi-blok</option></select></label>
@@ -855,6 +896,7 @@ function settings() {
     <h2 class="h2">Backup</h2>
     <div class="row"><button class="btn" data-act="export">Eksportér JSON</button>
     <label class="btn">Importér JSON<input type="file" id="imp" accept="application/json" hidden></label></div>
+    <h2 class="h2">Om appen</h2><p class="muted">Træning, version v16. Data gemmes på telefonen og i dit private GitHub-repo.</p>
   </section>`;
   $('#cf').addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -887,7 +929,14 @@ function toast(msg, err) {
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.className = ''), err ? 4500 : 1800);
 }
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+if ('serviceWorker' in navigator) {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('./sw.js');
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had || document.getElementById('upd')) return;
+    const b = document.createElement('button'); b.id = 'upd'; b.className = 'upd'; b.textContent = 'Ny version klar. Tryk for at opdatere'; b.onclick = () => location.reload(); document.body.append(b);
+  });
+}
 render();
 // Hent Claudes ændringer ved opstart, men ikke midt i et pas (sparer net og strøm).
 if (cfg.token) runSync().then(() => { if (!location.hash.startsWith('#/pas')) render(); });

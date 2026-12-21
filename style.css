@@ -357,3 +357,65 @@ details.gd.inner { margin-top: 12px; background: var(--s2, rgba(255,255,255,.04)
 .stats.two { grid-template-columns: repeat(2, 1fr); gap: 10px; } .stats.two div { padding: 14px 10px; border-radius: 18px; } .stats.two b { font-size: 22px; }
 .setpills { display: flex; flex-wrap: wrap; gap: 6px; }
 .setpills span { padding: 5px 11px; border-radius: 99px; background: var(--s2, rgba(255,255,255,.06)); font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
+
+/* ===== Redesign (ny): roligere flader, tydeligere hierarki, glas-tabbar ===== */
+:root { --bg: #0a0c11; --s1: #13171f; --s2: #1b212c; --line: rgba(255,255,255,.08); --r: 22px; --sec: #a3abba; }
+html, body { background: var(--bg); }
+body { background: radial-gradient(110% 38% at 50% -6%, rgba(255,106,61,.13), transparent 70%), var(--bg); background-attachment: fixed; }
+.display { font-size: 34px; letter-spacing: -.04em; }
+.h2, .h3 { letter-spacing: -.02em; }
+/* Tabbar */
+.tabs { background: color-mix(in srgb, var(--bg) 78%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
+.tabs a { position: relative; gap: 4px; font-size: 11px; letter-spacing: .01em; transition: color .15s; }
+.tabs a.on { color: var(--text); }
+.tabs a.on::before { content: ''; position: absolute; top: 0; width: 28px; height: 3px; border-radius: 0 0 3px 3px; background: var(--acc); }
+.tabs a.on .i { color: var(--acc); }
+/* Mere */
+.menu { display: grid; gap: 12px; margin: 8px 0 20px; }
+.mi { display: flex; align-items: center; gap: 14px; padding: 16px; border-radius: var(--r); background: var(--s1); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.mi:active { background: var(--s2); }
+.mi-ic { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: color-mix(in srgb, var(--acc) 16%, var(--s2)); color: var(--acc); }
+.mi-main { flex: 1; } .mi-main b { display: block; font-size: 17px; font-weight: 700; }
+.mi-go { color: var(--ter); }
+/* Forside */
+.hero { background: linear-gradient(155deg, #ff7f52 0%, #ff5a2b 100%); box-shadow: 0 14px 36px -14px rgba(255,90,43,.55); border-radius: 28px; }
+.rw { border: 1px solid var(--line); border-radius: var(--r); background: var(--s1); }
+.rw:active { background: var(--s2); }
+.card, .readout, .stats div, .hsum div, .hcard, .guide, details.pz, details.gd { border: 1px solid var(--line); }
+/* Pas */
+.chips { display: flex; gap: 8px; margin: 10px 0 4px; }
+.chip.ss { background: color-mix(in srgb, var(--purple) 16%, var(--s1)); color: var(--purple); border: 1px solid color-mix(in srgb, var(--purple) 30%, transparent); }
+.goal { border-radius: var(--r); background: linear-gradient(180deg, color-mix(in srgb, var(--acc) 12%, var(--s1)), var(--s1)); border-color: color-mix(in srgb, var(--acc) 28%, transparent); }
+.sr { border-radius: 20px; border: 1px solid var(--line); background: var(--s1); }
+.sr.nx { border-color: color-mix(in srgb, var(--acc) 55%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 12%, transparent); }
+.exbar { background: color-mix(in srgb, var(--bg) 80%, transparent); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border-top: 1px solid var(--line); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.peek li { padding-block: 7px; font-size: 15px; }
+.peek li:nth-child(n+4):not(.more) { display: none; }
+.hero h2 { font-size: 44px; margin-bottom: 8px; }
+/* Pas: kompakt top, så sættene kommer højere op */
+.vars { display: flex; flex-wrap: wrap; gap: 8px; background: none; padding: 0; margin: 6px 0 10px; }
+.vars .v { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 14px; background: var(--s1); border: 1px solid var(--line); flex: 0 1 auto; }
+.vars .v b { font-size: 11px; font-weight: 800; color: var(--ter); } .vars .v span { font-size: 14px; font-weight: 700; }
+.vars .v.on { background: color-mix(in srgb, var(--acc) 14%, var(--s1)); border-color: color-mix(in srgb, var(--acc) 40%, transparent); } .vars .v.on b { color: var(--acc); }
+.vars .v.var:not(.on) { display: none; }
+.goal-l { grid-template-columns: 1fr 1fr; gap: 8px; }
+.goal-l li { flex-direction: column; align-items: flex-start; padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--bg) 55%, transparent); }
+.goal-l li b { font-size: 17px; }
+
+/* runde 2 */
+.hd-r { display: flex; align-items: center; gap: 10px; }
+.syncmini { display: inline-grid; place-items: center; width: 32px; height: 32px; text-decoration: none; }
+.syncmini .syncchip { font-size: 0; gap: 0; } .syncmini .syncchip::before { width: 10px; height: 10px; }
+.ck { width: 56px; height: 56px; }
+.prb { font-style: normal; font-weight: 800; font-size: 12px; color: var(--amber); }
+.upd { position: fixed; left: 16px; right: 16px; bottom: calc(var(--tabh) + 12px); z-index: 9; padding: 14px; border: 0; border-radius: 16px; background: var(--acc); color: var(--ink); font-weight: 800; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+.fin { text-align: center; } .fin .stats { text-align: center; } .fin .hcards, .fin .h2 { text-align: left; }
+.fin-ic { width: 76px; height: 76px; margin: 28px auto 8px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--green) 18%, var(--s1)); color: var(--green); }
+.fin-ic .i { width: 38px; height: 38px; stroke-width: 2.6; }
+.fin-wk { color: var(--green); font-weight: 700; margin: -8px 0 10px; }
+.search { width: 100%; min-height: 48px; margin: 4px 0 6px; padding: 0 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--s1); color: var(--text); font: inherit; }
+.search:focus { outline: 2px solid var(--acc); }
+.hcard { content-visibility: auto; contain-intrinsic-size: auto 96px; } .hcard[hidden] { display: none; }
+.pill.pr { background: color-mix(in srgb, var(--amber) 20%, transparent); color: var(--amber); }
+.atype button { min-height: 44px; }
