@@ -247,3 +247,17 @@ legend { float: left; width: 100%; padding: 0; font-weight: 800; }
 .syncchip.offline::before { background: var(--ter); }
 .syncline { max-width: 600px; margin: 0 auto; padding: 0 20px 4px; }
 .syncbox small { display: block; color: var(--ter); font-size: 12px; margin-top: 2px; }
+
+/* v11: pauseøvelse som udfoldeligt kort */
+details.pz > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; }
+details.pz > summary::-webkit-details-marker { display: none; }
+.pz-open { margin-left: auto; color: var(--ter); display: grid; place-items: center; transition: transform .2s var(--ease); }
+.pz-open .i { width: 20px; height: 20px; }
+details.pz[open] .pz-open { transform: rotate(180deg); }
+.pz-body { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pz-body h4 { margin: 12px 0 3px; font-size: 13px; font-weight: 800; color: var(--teal); }
+.pz.skulder .pz-body h4 { color: var(--amber); }
+.pz-body h4:first-child { margin-top: 0; }
+.pz-body p { margin: 0; font-size: 15px; line-height: 1.5; }
+@media (prefers-reduced-motion: reduce) { .pz-open { transition: none; } }
+details.pz { display: block; }

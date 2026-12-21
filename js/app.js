@@ -183,6 +183,7 @@ function session() {
   const nRows = Math.max(tgt.sets || 3, entry.sets.length) + (entry.extra || 0);
   const resting = rest && rest.exId === entry.exerciseId && rest.until > Date.now();
   const pz = ex.pause;
+  const pzWhere = pz ? data.program.passes.flatMap(q => q.exercises.filter(x => x.pause?.name === pz.name).map(x => `${x.name} (${q.name})`)) : [];
   const isLast = idx === s.entries.length - 1;
   entry.draft ||= {};
   const show = (v) => (v === '' || v == null ? '' : typeof v === 'number' ? kgTxt(v) : v);
@@ -250,11 +251,19 @@ function session() {
       <button class="addset" data-act="addset">${icon('plus')} Tilføj sæt</button>
     </div>
 
-    ${pz ? `<div class="pz ${pz.kind}">
-      <span class="pz-ic">${icon(pz.kind === 'skulder' ? 'shield' : 'move')}</span>
-      <span class="pz-main"><small>Mellem sæt, ${pz.kind === 'skulder' ? 'skulder' : 'mobilitet'}</small><b>${esc(pz.name)}</b><span>${esc(pz.dose)}</span></span>
-      ${pz.link ? `<a class="pz-link" href="${esc(pz.link)}" target="_blank" rel="noopener" aria-label="Se øvelsen">${icon('video')}</a>` : ''}
-    </div>` : ''}
+    ${pz ? `<details class="pz ${pz.kind}">
+      <summary>
+        <span class="pz-ic">${icon(pz.kind === 'skulder' ? 'shield' : 'move')}</span>
+        <span class="pz-main"><small>Mellem sæt, ${pz.kind === 'skulder' ? 'skulder' : 'mobilitet'}</small><b>${esc(pz.name)}</b><span>${esc(pz.dose)}</span></span>
+        <span class="pz-open">${icon('chevd')}</span>
+      </summary>
+      <div class="pz-body">
+        ${pz.steps ? `<h4>Sådan gør du</h4><p>${esc(pz.steps)}</p>` : ''}
+        ${pz.why ? `<h4>Formål og kilde</h4><p>${esc(pz.why)}</p>` : ''}
+        ${pzWhere.length ? `<h4>Køres mellem sæt på</h4><p>${pzWhere.map(w => esc(w)).join('<br>')}</p>` : ''}
+        ${pz.link ? `<a class="vid" href="${esc(pz.link)}" target="_blank" rel="noopener">${icon('video')} Se video</a>` : ''}
+      </div>
+    </details>` : ''}
 
     ${(ex.steps || ex.focus || ex.why || ex.notes || ex.video) ? `<div class="guide">
       ${ex.steps ? `<h3>Sådan gør du</h3><p>${esc(ex.steps)}</p>` : ''}
@@ -554,6 +563,8 @@ function exerciseEditor(passId, exId) {
         <label>Navn<input name="pzname" value="${esc(pz.name)}"></label>
         <label>Dosis<input name="pzdose" value="${esc(pz.dose)}"></label>
         <label>Link<input name="pzlink" value="${esc(pz.link)}"></label>
+        <label>Udførelse (trin)<textarea name="pzsteps" rows="2">${esc(pz.steps)}</textarea></label>
+        <label>Formål og kilde<textarea name="pzwhy" rows="2">${esc(pz.why)}</textarea></label>
         <label>Type<select name="pzkind"><option value="mobilitet">Mobilitet</option><option value="skulder" ${pz.kind === 'skulder' ? 'selected' : ''}>Skulder-genoptræning</option></select></label>
       </fieldset>
       <label>Sådan gør du (trin for trin)<textarea name="steps" rows="3">${esc(e.steps)}</textarea></label>
@@ -571,7 +582,7 @@ function exerciseEditor(passId, exId) {
     if (f.name.trim() !== e.name) (e.replaced ||= []).push({ from: e.name, date: L.today() });
     Object.assign(e, { name: f.name.trim(), restSec: +f.restSec || 0, ssWith: f.ssWith || undefined, steps: f.steps.trim(), focus: f.focus.trim(), why: f.why.trim(), video: f.video.trim(), notes: f.notes.trim(), group: f.group.trim() });
     e.variants = { std: { text: f.std.trim() }, hyp: { text: f.hyp.trim() }, deload: { text: f.deload.trim() } };
-    e.pause = f.pzname.trim() ? { name: f.pzname.trim(), dose: f.pzdose.trim(), link: f.pzlink.trim(), kind: f.pzkind } : null;
+    e.pause = f.pzname.trim() ? { name: f.pzname.trim(), dose: f.pzdose.trim(), link: f.pzlink.trim(), kind: f.pzkind, steps: f.pzsteps.trim(), why: f.pzwhy.trim(), when: 'mellem' } : null;
     saveProgram(); toast('Øvelse gemt'); go(`#/program/${p.id}`);
   });
 }
