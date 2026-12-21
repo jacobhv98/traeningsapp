@@ -1,4 +1,4 @@
-import { data, cfg, save, saveCfg, upsert, touch, sync, replaceData } from './store.js';
+import { data, cfg, save, saveCfg, upsert, touch, sync, replaceData, runSync, syncStatus, onSyncStatus } from './store.js';
 import * as L from './logic.js';
 
 const $ = (s) => document.querySelector(s);
@@ -102,22 +102,32 @@ function onboarding() {
   });
 }
 // Synk i baggrunden efter vigtige handlinger. Fejler stille (fx offline) og prøves igen næste gang.
-async function autoSync() {
-  if (!cfg.token || !navigator.onLine) return;
-  try { await sync(); } catch { /* prøves igen ved næste handling eller opstart */ }
+const autoSync = () => runSync();
+const hhmm = (iso) => new Date(iso).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' });
+function chipText() {
+  const st = syncStatus;
+  if (st.state === 'ok') return `Gemt i skyen kl. ${hhmm(st.at)} ✓`;
+  if (st.state === 'syncing') return 'Gemmer i skyen…';
+  if (st.state === 'pending') return 'Gemmer om et øjeblik…';
+  if (st.state === 'offline') return 'Offline. Alt er gemt på telefonen og sendes, når du er online';
+  if (st.state === 'error') return `Ikke gemt i skyen endnu. Prøver igen (${st.msg})`;
+  if (st.state === 'off') return 'Ikke forbundet til skyen. Indsæt token under Indstillinger';
+  return cfg.lastSync ? `Sidst gemt i skyen kl. ${hhmm(cfg.lastSync)}` : 'Venter på første synk';
 }
+const syncChip = () => `<span class="syncchip ${syncStatus.state}" role="status">${chipText()}</span>`;
+onSyncStatus(() => document.querySelectorAll('.syncchip').forEach(el => { el.className = `syncchip ${syncStatus.state}`; el.textContent = chipText(); }));
 function syncBox() {
   return `<div class="syncbox">
-    <span>${cfg.dirty ? 'Ændringer er ikke synket' : cfg.lastSync ? `Synket ${fmtDateTime(cfg.lastSync)}` : 'Aldrig synket'}</span>
-    <button class="btn small" data-act="sync">Synk nu</button></div>`;
+    <div>${syncChip()}${syncStatus.detail ? `<small>Bekræftet i skyen: ${esc(syncStatus.detail)}</small>` : ''}</div>
+    <button class="btn small" data-act="sync">Tjek nu</button></div>`;
 }
 const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('da-DK', { day: 'numeric', month: 'short' }) : 'uden dato');
 const fmtDateTime = (iso) => new Date(iso).toLocaleString('da-DK', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-acts.sync = async (_, el) => {
-  el.disabled = true; el.textContent = 'Synker…';
-  try { await sync(); toast('Synket'); } catch (e) { toast(e.message, true); }
-  render();
+acts.sync = async () => {
+  await runSync();
+  toast(syncStatus.state === 'ok' ? 'Gemt og bekræftet i skyen' : chipText(), syncStatus.state !== 'ok');
+  if (!location.hash.startsWith('#/pas')) render();
 };
 // Tryk på et pas = start det med det samme. Er et andet pas i gang, kan det kasseres (forkert valg).
 acts.start = ({ pass }) => {
@@ -205,6 +215,7 @@ function session() {
     <div class="ovl">${s.entries.map((e, i) => { const x = exById(e.exerciseId); const sp = x?.ssWith && s.entries.some(y => y.exerciseId === x.ssWith); return `<button type="button" class="ov ${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''}" data-act="jumpClose" data-i="${i}"><span class="ov-st">${e.skipped ? '–' : e.sets.length ? icon('check') : i + 1}</span><span class="ov-main"><b>${esc(e.name)}</b><small>${e.skipped ? 'Sprunget over' : e.sets.length ? `${e.sets.length} sæt logget` : 'Ikke startet'}${sp ? ' · superset' : ''}${x?.pause ? ' · ' + esc(x.pause.name) : ''}</small></span></button>`; }).join('')}</div>
     <div class="sheet-actions"><button type="button" class="btn primary" data-act="finish">Afslut pas</button><button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div>
   </div></dialog>
+  <div class="syncline">${syncChip()}</div>
   <div class="prog">${s.entries.map((e, i) => `<button class="${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''} ${e.skipped ? 'skip' : ''}" data-act="jump" data-i="${i}" aria-label="${esc(e.name)}"></button>`).join('')}</div>
 
   <section class="ex">
@@ -624,4 +635,4 @@ function toast(msg, err) {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
 render();
 // Hent Claudes ændringer ved opstart, men ikke midt i et pas (sparer net og strøm).
-if (cfg.token && !location.hash.startsWith('#/pas')) autoSync().then(render);
+if (cfg.token) runSync().then(() => { if (!location.hash.startsWith('#/pas')) render(); });

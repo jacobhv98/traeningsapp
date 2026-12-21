@@ -237,3 +237,13 @@ legend { float: left; width: 100%; padding: 0; font-weight: 800; }
 .vid { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--s2); color: var(--text); font-weight: 700; text-decoration: none; }
 .vid .i { width: 18px; height: 18px; }
 .inp::placeholder { color: var(--ter); opacity: 1; }
+
+/* v9: synkstatus */
+.syncchip { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--sec); }
+.syncchip::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ter); flex: none; }
+.syncchip.ok { color: var(--green); } .syncchip.ok::before { background: var(--green); }
+.syncchip.syncing::before, .syncchip.pending::before { background: var(--amber); }
+.syncchip.error { color: var(--red); } .syncchip.error::before { background: var(--red); }
+.syncchip.offline::before { background: var(--ter); }
+.syncline { max-width: 600px; margin: 0 auto; padding: 0 20px 4px; }
+.syncbox small { display: block; color: var(--ter); font-size: 12px; margin-top: 2px; }

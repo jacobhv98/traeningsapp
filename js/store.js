@@ -17,7 +17,7 @@ export const cfg = Object.assign({ owner: 'jacobhv98', repo: 'traening-data', pa
 
 export function save(markDirty = true) {
   localStorage.setItem(KEY, JSON.stringify(data));
-  if (markDirty) cfg.dirty = true;
+  if (markDirty) { cfg.dirty = true; rev++; queueSync(); }
   saveCfg();
 }
 export const saveCfg = () => localStorage.setItem(CFG, JSON.stringify(cfg));
@@ -54,8 +54,31 @@ async function gh(method, body) {
 }
 
 // Hent fjern-data, flet med lokale data, skriv det flettede tilbage. Én GET + højst én PUT.
-export async function sync() {
+// ---- Automatisk synk + bekræftelse ----
+// Hver ændring planlægger en synk efter 2,5 sek. Efter upload hentes filen igen og sammenlignes,
+// så appen kan vise "Gemt og bekræftet" først når GitHub faktisk har dine sæt.
+export const syncStatus = { state: cfg.token ? 'idle' : 'off', at: '', detail: '', msg: '' };
+let listener = () => {};
+export const onSyncStatus = (fn) => { listener = fn; };
+const setStatus = (state, extra = {}) => { Object.assign(syncStatus, { state, msg: '' }, extra); listener(syncStatus); };
+let rev = 0, syncing = false, timer;
+const hasActive = () => data.sessions.some(s => s.status === 'active' && !s.deleted);
+
+function countOf(d) {
+  const ss = d.sessions.filter(x => !x.deleted && !x.imported);
+  return `${ss.length} pas, ${ss.reduce((n, x) => n + x.entries.reduce((m, e) => m + e.sets.length, 0), 0)} sæt, ${d.activities.filter(x => !x.deleted).length} aktiviteter`;
+}
+// Alt lokalt skal findes i skyen med samme eller nyere stempel
+function verified(local, remote) {
+  if (!remote) return false;
+  const ok = (a, b) => a.every(x => { const y = b.find(z => z.id === x.id); return y && (y.updatedAt || '') >= (x.updatedAt || ''); });
+  return ok(local.sessions, remote.sessions) && ok(local.activities, remote.activities) && ok(local.targets, remote.targets)
+    && (remote.program.updatedAt || '') >= (local.program.updatedAt || '');
+}
+
+export async function sync({ pushOnly = false } = {}) {
   if (!cfg.token) throw new Error('Indsæt et GitHub-token under Indstillinger først.');
+  const startRev = rev;
   const remote = await gh('GET');
   const remoteData = remote ? JSON.parse(b64decode(remote.content)) : null;
   const merged = mergeData(data, remoteData);
@@ -63,8 +86,40 @@ export async function sync() {
   if (!remoteData || text !== JSON.stringify(remoteData, null, 1)) {
     await gh('PUT', { message: `app: synk ${new Date().toLocaleString('da-DK')}`, content: b64encode(text), sha: remote?.sha });
   }
-  data = merged;
-  cfg.dirty = false;
+  // Bekræft: hent igen og tjek, at alle lokale poster ligger i skyen
+  const check = await gh('GET');
+  const checked = check ? JSON.parse(b64decode(check.content)) : null;
+  if (!verified(data, checked) && !verified(merged, checked)) throw new Error('Kunne ikke bekræfte, at data er gemt i skyen.');
+  // Midt i et pas beholdes lokale objekter, så et sæt du lige har skrevet ikke overskrives.
+  if (!pushOnly) data = mergeData(data, merged);
+  cfg.dirty = rev !== startRev;
   cfg.lastSync = now();
   save(false);
+  return countOf(checked);
 }
+
+export async function runSync() {
+  if (!cfg.token) return setStatus('off');
+  if (!navigator.onLine) return setStatus('offline');
+  if (syncing) return;
+  syncing = true; setStatus('syncing');
+  try {
+    const detail = await sync({ pushOnly: hasActive() });
+    setStatus('ok', { at: now(), detail });
+  } catch (e) {
+    setStatus('error', { msg: e.message });
+    clearTimeout(timer); timer = setTimeout(runSync, 20000);
+  } finally {
+    syncing = false;
+    if (cfg.dirty && syncStatus.state === 'ok') queueSync(1000);
+  }
+}
+export function queueSync(delay = 2500) {
+  if (!cfg.token) return;
+  clearTimeout(timer);
+  setStatus(navigator.onLine ? 'pending' : 'offline');
+  timer = setTimeout(runSync, delay);
+}
+addEventListener('online', () => runSync());
+addEventListener('offline', () => setStatus('offline'));
+document.addEventListener('visibilitychange', () => { if (cfg.token && cfg.dirty) runSync(); else if (cfg.token && document.visibilityState === 'visible') runSync(); });
