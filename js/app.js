@@ -15,7 +15,6 @@ const ICONS = {
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 const kgTxt = (n) => (n == null ? '–' : String(+n.toFixed(2)).replace('.', ','));
-const DAYS = ['søndag', 'mandag', 'tirsdag', 'onsdag', 'torsdag', 'fredag', 'lørdag'];
 const BLOCK = { std: 'Standard', hyp: 'Hypertrofi-blok', deload: 'Deload' };
 const passById = (id) => data.program.passes.find(p => p.id === id);
 // Bogstavkode som i arket: afsnitsbogstav fra gruppen + nummer hvis gruppen har flere (D1, D2)
@@ -231,7 +230,7 @@ function session() {
     <h2>${esc(p.name)}, alle øvelser</h2>
     <div class="ovl">${(() => {
       const q = p; const out = []; const used = new Set();
-      const row = (e, i) => { const x = exById(e.exerciseId); return `<button type="button" class="ov ${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''}" data-act="jumpClose" data-i="${i}"><span class="ov-st">${e.skipped ? '–' : e.sets.length ? icon('check') : i + 1}</span><span class="ov-main"><b>${esc(label(e))}</b><small>${e.skipped ? 'Sprunget over' : e.sets.length ? `${e.sets.length} sæt logget` : 'Ikke startet'}${x?.pause ? ' · ' + esc(x.pause.name) : ''}</small></span></button>`; };
+      const row = (e, i) => { const x = exById(e.exerciseId); return `<button type="button" class="ov ${i === idx ? 'cur' : ''} ${e.sets.length ? 'has' : ''}" data-act="jumpClose" data-i="${i}"><span class="ov-st">${e.skipped ? '–' : e.sets.length ? icon('check') : i + 1}</span><span class="ov-main"><b>${esc(label(e))}</b><small>${e.skipped ? 'Sprunget over' : e.sets.length ? `${e.sets.length} sæt logget` : 'Ikke startet'}</small>${x?.pause ? `<span class="ov-sub"><em>Mellem sæt</em>${esc(x.pause.name)}</span>` : ''}</span></button>`; };
       s.entries.forEach((e, i) => {
         if (used.has(i)) return;
         const x = exById(e.exerciseId); const pr = x ? pairOf(q, x) : null;
@@ -276,7 +275,7 @@ function session() {
           </div>
           <button class="ck" data-act="${done ? 'undo' : 'done'}" data-i="${i}" ${!done && !nx ? 'disabled' : ''} aria-label="${done ? 'Fortryd' : 'Udfør'} sæt ${i + 1}">${icon('check')}</button>
         </div>`; }).join('')}
-      <button class="addset" data-act="addset">${icon('plus')} Tilføj sæt</button>
+      <div class="setbtns"><button class="addset" data-act="addset">${icon('plus')} Tilføj sæt</button>${(entry.extra || 0) > 0 && nRows > entry.sets.length ? `<button class="addset rm" data-act="rmset" aria-label="Fjern det sidste tomme sæt">${icon('x')} Fjern sæt</button>` : ''}</div>
     </div>
 
     ${pz ? `<details class="pz ${pz.kind}">
@@ -312,6 +311,7 @@ function session() {
           <button class="btn primary" data-act="saveMore" value="save">Gem</button>
           ${entry.swappedFrom ? '<button class="btn" data-act="undoSwap" value="undo">Fortryd udskiftning</button>' : ''}
           <button class="btn" data-act="skipEx" value="skip">${entry.skipped ? 'Fortryd spring over' : 'Spring øvelsen over'}</button>
+          ${ex.id ? `<a class="btn" href="#/program/${p.id}/${ex.id}">Ret øvelsen i programmet</a>` : ''}
           ${p.warmup?.length ? '<a class="btn" href="#/opvarmning">Vis opvarmning</a>' : ''}
           <button class="btn ghost" value="close">Luk</button>
         </div>
@@ -396,6 +396,15 @@ acts.undo = ({ i }) => {
   if (+i !== entry.sets.length - 1) return toast('Fortryd det seneste sæt først', true);
   const [st] = entry.sets.splice(+i, 1); entry.pauseDone.splice(+i, 1); (entry.draft ||= {})[i] = st;
   if (rest?.setIdx === +i) { rest = null; localStorage.removeItem('traening.rest'); }
+  upsert('sessions', s); render();
+};
+acts.rmset = () => {
+  const s = active(), e = s.entries[s.cursor || 0], ex = exById(e.exerciseId);
+  const tgt = L.parseTarget(ex?.variants?.[s.block === 'deload' ? 'deload' : s.block]?.text || '');
+  const rows = Math.max(tgt.sets || 3, e.sets.length) + (e.extra || 0);
+  if (!(e.extra > 0)) return toast('Kun ekstra sæt kan fjernes her', true);
+  if (rows - 1 < e.sets.length) return toast('Fortryd det seneste sæt først', true);
+  e.extra -= 1; if (e.draft) delete e.draft[rows - 1];
   upsert('sessions', s); render();
 };
 acts.addset = () => { const s = active(), e = s.entries[s.cursor || 0]; e.extra = (e.extra || 0) + 1; upsert('sessions', s); render(); };
@@ -535,15 +544,71 @@ acts.delact = ({ id }) => { const a = data.activities.find(x => x.id === id); if
 // ---------------- Program-editor ----------------
 const saveProgram = () => { touch(data.program); save(); autoSync(); };
 function programView(passId, exId) {
+  if (passId === 'pauser') return exId ? pauseEditor(exId) : pauseBank();
   if (passId && exId) return exerciseEditor(passId, exId);
   if (passId) return passEditor(passId);
   if (!data.program.passes.length) return onboarding();
+  const ps = data.program.passes;
   app.innerHTML = `<section class="pad"><h1 class="display">Program</h1>
-    <div class="passes">${data.program.passes.map(p => `<a class="pass" href="#/program/${p.id}"><span class="letter">${esc(p.id)}</span>
-      <span><b>${esc(p.name)}</b><small>${DAYS[p.weekday]}, ${p.exercises.length} øvelser</small></span></a>`).join('')}</div>
-    <button class="btn wide" data-act="addpass">Tilføj pas</button>
+    <p class="muted">Ret passene, øvelserne og pauseøvelserne. Alt gemmes og synkes automatisk.</p>
+    <div class="passes">${ps.map((p, i) => `<div class="pass-row"><a class="pass" href="#/program/${p.id}"><span class="letter">${esc(p.id)}</span>
+      <span><b>${esc(p.name)}</b><small>${p.exercises.length} øvelser</small></span></a>
+      <span class="ctl"><button data-act="mvpass" data-i="${i}" data-d="-1" aria-label="Flyt pas op">↑</button><button data-act="mvpass" data-i="${i}" data-d="1" aria-label="Flyt pas ned">↓</button></span></div>`).join('')}</div>
+    <button class="btn wide" data-act="addpass">Tilføj nyt pas</button>
+    <a class="btn wide" href="#/program/pauser">Pauseøvelser, ret ét sted</a>
     <a class="btn wide" href="#/indstillinger">Uge, blok og synk</a></section>`;
 }
+acts.mvpass = ({ i, d }) => { const ps = data.program.passes, a = +i, b = a + +d; if (b < 0 || b >= ps.length) return; [ps[a], ps[b]] = [ps[b], ps[a]]; saveProgram(); render(); };
+acts.copypass = ({ p }) => {
+  const src = passById(p), letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(l => !passById(l));
+  if (!letters.length) return toast('Ikke flere pasbogstaver', true);
+  const id = letters[0], copy = structuredClone(src), map = {};
+  copy.id = id; copy.name = `${src.name} (kopi)`;
+  copy.exercises.forEach(e => { const n = `${id}-${L.uid()}`; map[e.id] = n; e.id = n; delete e.replaced; });
+  copy.exercises.forEach(e => { if (e.ssWith) e.ssWith = map[e.ssWith]; });
+  data.program.passes.push(copy); saveProgram(); toast('Pas kopieret'); go(`#/program/${id}`);
+};
+// Pauseøvelser samlet: ret navn, link, trin og formål ét sted, så det gælder alle øvelser der bruger den.
+const pauseBankMap = () => {
+  const m = new Map();
+  for (const q of data.program.passes) for (const e of q.exercises) if (e.pause?.name) {
+    if (!m.has(e.pause.name)) m.set(e.pause.name, { pz: e.pause, uses: [] });
+    m.get(e.pause.name).uses.push(`${e.name} (${q.name})`);
+  }
+  return m;
+};
+function pauseBank() {
+  const m = pauseBankMap();
+  app.innerHTML = `<section class="pad"><a class="crumb" href="#/program">Program</a><h1 class="display">Pauseøvelser</h1>
+    <p class="muted">Ret en pauseøvelse her, så gælder det alle øvelser der bruger den. Dosis rettes pr. øvelse.</p>
+    <div class="passes">${[...m].map(([name, v]) => `<a class="pass" href="#/program/pauser/${encodeURIComponent(name)}"><span class="letter">${icon(v.pz.kind === 'skulder' ? 'shield' : 'move')}</span>
+      <span><b>${esc(name)}</b><small>${v.uses.length} øvelser${v.pz.steps ? '' : ', mangler trin'}</small></span></a>`).join('')}</div></section>`;
+}
+function pauseEditor(name) {
+  const v = pauseBankMap().get(name); if (!v) return go('#/program/pauser');
+  const z = v.pz;
+  app.innerHTML = `<section class="pad"><a class="crumb" href="#/program/pauser">Pauseøvelser</a><h1 class="display">${esc(name)}</h1>
+    <p class="muted">Bruges mellem sæt på: ${v.uses.map(esc).join(', ')}</p>
+    <form id="zf" class="form">
+      <label>Navn<input name="name" value="${esc(name)}" required></label>
+      <label>Video-link<input name="link" value="${esc(z.link)}"></label>
+      <label>Udførelse (trin)<textarea name="steps" rows="3">${esc(z.steps)}</textarea></label>
+      <label>Formål og kilde<textarea name="why" rows="3">${esc(z.why)}</textarea></label>
+      <label>Type<select name="kind"><option value="mobilitet">Mobilitet</option><option value="skulder" ${z.kind === 'skulder' ? 'selected' : ''}>Skulder-genoptræning</option></select></label>
+      <button class="btn primary wide">Gem til alle</button>
+    </form>
+    <button class="btn danger wide" data-act="rmpause" data-n="${esc(name)}">Fjern fra alle øvelser</button></section>`;
+  $('#zf').addEventListener('submit', (ev) => {
+    ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target));
+    for (const q of data.program.passes) for (const e of q.exercises) if (e.pause?.name === name) Object.assign(e.pause, { name: f.name.trim(), link: f.link.trim(), steps: f.steps.trim(), why: f.why.trim(), kind: f.kind });
+    saveProgram(); toast('Gemt til alle'); go('#/program/pauser');
+  });
+}
+acts.rmpause = ({ n }) => {
+  if (!confirm(`Fjern ${n} fra alle øvelser? Historikken bevares.`)) return;
+  for (const q of data.program.passes) for (const e of q.exercises) if (e.pause?.name === n) e.pause = null;
+  saveProgram(); go('#/program/pauser');
+};
 // Pas-siden: se hele passet, start det, og ret alt.
 function passEditor(passId) {
   const p = passById(passId); if (!p) return go('#/program');
@@ -557,7 +622,12 @@ function passEditor(passId) {
     <ol class="list edit">${p.exercises.map((e, i) => `<li><a href="#/program/${p.id}/${e.id}"><b>${esc(e.name)}</b>
       <span>${esc((e.variants[b] || e.variants.std).text)}</span>${e.pause ? `<span class="pzline ${e.pause.kind}">Pause: ${esc(e.pause.name)}</span>` : ''}${e.notes ? `<span class="muted">Note: ${esc(e.notes)}</span>` : ''}</a>
       <span class="ctl"><button data-act="mv" data-p="${p.id}" data-i="${i}" data-d="-1" aria-label="Flyt op">↑</button><button data-act="mv" data-p="${p.id}" data-i="${i}" data-d="1" aria-label="Flyt ned">↓</button></span></li>`).join('')}</ol>
-    <button class="btn wide" data-act="addex" data-p="${p.id}">Tilføj øvelse</button>
+    <button class="btn wide" data-act="addex" data-p="${p.id}">Ny tom øvelse</button>
+    <button class="btn wide" data-act="openAddPick">Hent øvelse fra et andet pas</button>
+    <button class="btn wide" data-act="copypass" data-p="${p.id}">Kopiér hele passet</button>
+    <dialog class="sheet" id="addpick"><div class="sheet-in"><h2>Hent øvelse til ${esc(p.name)}</h2>
+      <div class="ovl">${data.program.passes.filter(q => q.id !== p.id).flatMap(q => q.exercises.map(x => `<button type="button" class="ov" data-act="addfrom" data-p="${p.id}" data-q="${q.id}" data-e="${x.id}"><span class="ov-st">${esc(q.id)}</span><span class="ov-main"><b>${esc(x.name)}</b><small>${esc(x.variants.std.text)}</small></span></button>`)).join('')}</div>
+      <div class="sheet-actions"><button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div></div></dialog>
     <details class="cue"><summary>Ret pas og opvarmning</summary>
     <form id="pf" class="form">
       <label>Navn<input name="name" value="${esc(p.name)}"></label>
@@ -588,6 +658,24 @@ acts.mv = ({ p, i, d }) => {
   if (b < 0 || b >= ex.length) return;
   [ex[a], ex[b]] = [ex[b], ex[a]]; saveProgram(); render();
 };
+acts.openAddPick = () => $('#addpick').showModal();
+acts.addfrom = ({ p, q, e }) => {
+  const src = passById(q).exercises.find(x => x.id === e), copy = structuredClone(src);
+  copy.id = `${p}-${L.uid()}`; delete copy.ssWith; delete copy.replaced;
+  passById(p).exercises.push(copy); saveProgram(); toast('Øvelse hentet'); go(`#/program/${p}/${copy.id}`);
+};
+acts.copyex = ({ p, e }) => {
+  const pass = passById(p), src = pass.exercises.find(x => x.id === e), copy = structuredClone(src);
+  copy.id = `${p}-${L.uid()}`; copy.name = `${src.name} (kopi)`; delete copy.ssWith; delete copy.replaced;
+  pass.exercises.splice(pass.exercises.indexOf(src) + 1, 0, copy); saveProgram(); toast('Øvelse kopieret'); go(`#/program/${p}/${copy.id}`);
+};
+acts.moveex = ({ p, e }) => {
+  const to = $('#moveto').value; if (!to || to === p) return;
+  const from = passById(p), dest = passById(to), ex = from.exercises.find(x => x.id === e);
+  from.exercises.forEach(x => { if (x.ssWith === ex.id) delete x.ssWith; }); delete ex.ssWith;
+  from.exercises = from.exercises.filter(x => x !== ex); dest.exercises.push(ex);
+  saveProgram(); toast(`Flyttet til ${dest.name}`); go(`#/program/${to}/${ex.id}`);
+};
 acts.addex = ({ p }) => {
   const e = { id: `${p}-${L.uid()}`, name: 'Ny øvelse', group: '', restSec: 90, steps: '', focus: '', why: '', video: '', variants: { std: { text: '3 × 8-10' }, hyp: { text: '3 × 10-12' }, deload: { text: '2 × 8 @ RPE 6' } }, pause: null };
   passById(p).exercises.push(e); saveProgram(); go(`#/program/${p}/${e.id}`);
@@ -604,6 +692,7 @@ function exerciseEditor(passId, exId) {
       <label>Pause mellem sæt, sekunder <small>0 = superset</small><input name="restSec" inputmode="numeric" value="${e.restSec}"></label>
       <label>Superset med <small>springer til partneren efter hvert sæt</small><select name="ssWith"><option value="">Ingen</option>${(passById(passId)?.exercises || []).filter(x => x.id !== e.id).map(x => `<option value="${esc(x.id)}" ${e.ssWith === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <fieldset><legend>Øvelse i pausen</legend>
+        <label>Vælg blandt mine pauseøvelser<select id="pzpick"><option value="">Skriv selv nedenfor</option>${[...pauseBankMap()].map(([n]) => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></label>
         <label>Navn<input name="pzname" value="${esc(pz.name)}"></label>
         <label>Dosis<input name="pzdose" value="${esc(pz.dose)}"></label>
         <label>Link<input name="pzlink" value="${esc(pz.link)}"></label>
@@ -619,7 +708,14 @@ function exerciseEditor(passId, exId) {
       <label>Video-link<input name="video" value="${esc(e.video)}"></label>
       <button class="btn primary wide">Gem øvelse</button>
     </form>
+    <button class="btn wide" data-act="copyex" data-p="${p.id}" data-e="${e.id}">Kopiér øvelsen</button>
+    <div class="moverow"><select id="moveto"><option value="">Flyt til pas…</option>${data.program.passes.filter(q => q.id !== p.id).map(q => `<option value="${q.id}">${esc(q.id)}: ${esc(q.name)}</option>`).join('')}</select><button class="btn" data-act="moveex" data-p="${p.id}" data-e="${e.id}">Flyt</button></div>
     <button class="btn danger wide" data-act="delex" data-p="${p.id}" data-e="${e.id}">Slet øvelse fra pas ${esc(p.id)}</button></section>`;
+  $('#pzpick').addEventListener('change', (ev) => {
+    const v = pauseBankMap().get(ev.target.value); if (!v) return; const f = $('#ef');
+    f.pzname.value = ev.target.value; f.pzlink.value = v.pz.link || ''; f.pzsteps.value = v.pz.steps || ''; f.pzwhy.value = v.pz.why || ''; f.pzkind.value = v.pz.kind || 'mobilitet';
+    if (!f.pzdose.value) f.pzdose.value = v.pz.dose || '';
+  });
   $('#ef').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));

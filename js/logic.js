@@ -12,7 +12,9 @@ export function currentWeek(cycle, dateStr = today()) {
   const len = cycle.length || 8;
   let base = cycle.startDate, offset = 0;
   if (cycle.weekOverride) { base = cycle.weekOverride.setOn; offset = cycle.weekOverride.week - 1; }
-  const days = Math.floor((toDate(dateStr) - toDate(base)) / DAY);
+  // Ugerne regnes fra mandag, så cyklusugen og Hjem-skærmens mandag-søndag er den samme uge.
+  const mon = (s) => { const d = toDate(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; };
+  const days = Math.round((mon(dateStr) - mon(base)) / DAY);
   const weeksSince = Math.max(0, Math.floor(days / 7));
   return ((offset + weeksSince) % len) + 1;
 }

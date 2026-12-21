@@ -117,6 +117,9 @@ small { display: block; color: var(--sec); font-size: 13px; font-weight: 500; }
 .sr.nx .ck { border-color: var(--acc); color: var(--acc); }
 .sr.d .inp { color: var(--sec); }
 .sr.d .ck { background: var(--green); border-color: var(--green); color: #06210f; }
+.setbtns { display: flex; gap: 8px; margin-top: 4px; }
+.setbtns .addset { margin-top: 0; }
+.addset.rm { width: auto; padding: 0 16px; color: var(--ter); }
 .addset { width: 100%; margin-top: 4px; min-height: 44px; border: 1.5px dashed var(--s2); border-radius: 14px; background: none; color: var(--sec); font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
 .addset .i { width: 18px; height: 18px; }
 .pz { display: flex; align-items: center; gap: 14px; margin-top: 16px; padding: 14px 16px; border-radius: 22px; background: var(--s1); border: 1px solid var(--line); }
@@ -211,7 +214,7 @@ legend { float: left; width: 100%; padding: 0; font-weight: 800; }
 .chip.ghost { color: var(--ter); border-style: dashed; }
 .goal { display: block; width: 100%; text-align: left; margin: 8px 0 2px; padding: 10px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--acc) 40%, transparent); background: color-mix(in srgb, var(--acc) 10%, transparent); color: var(--text); font: inherit; font-weight: 800; font-size: 16px; cursor: pointer; }
 .goal small { display: block; color: var(--sec); font-weight: 600; font-size: 13px; margin-top: 2px; }
-.ovl { display: grid; gap: 6px; max-height: 55vh; overflow: auto; }
+.ovl { display: grid; gap: 14px; max-height: 55vh; overflow: auto; }
 .ov { display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: center; text-align: left; padding: 10px 12px; border-radius: 16px; border: 1px solid var(--line); background: var(--s2); color: var(--text); font: inherit; cursor: pointer; }
 .ov.cur { border-color: var(--acc); }
 .ov-st { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--s1); color: var(--sec); font-weight: 800; }
@@ -266,3 +269,18 @@ details.pz { display: block; }
 .ex-name .code { display: inline-block; margin-right: 10px; padding: 2px 10px; border-radius: 12px; background: var(--s2); color: var(--acc); font-size: 22px; letter-spacing: -.02em; vertical-align: middle; }
 .ovpair { display: grid; gap: 6px; padding: 8px; border-radius: 20px; border: 1px solid var(--amber); background: color-mix(in srgb, var(--amber) 7%, transparent); }
 .ovpair > small { color: var(--amber); font-weight: 800; font-size: 12px; padding: 0 6px; }
+
+/* v13: hoved- og sub-øvelse tydeligt adskilt */
+.ov { align-items: start; padding: 12px; }
+.ov-st { margin-top: 2px; }
+.ov-sub { display: block; margin-top: 10px; padding: 8px 12px; border-radius: 12px; border: 1px dashed var(--line); background: var(--s1); color: var(--sec); font-size: 13px; font-weight: 600; }
+.ov-sub em { display: block; font-style: normal; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--ter); margin-bottom: 2px; }
+.ovpair .ov { margin: 0; }
+
+/* v13: programredigering */
+.pass-row { display: flex; align-items: center; gap: 8px; }
+.pass-row .pass { flex: 1; min-width: 0; }
+.pass-row .ctl { display: flex; gap: 6px; }
+.pass-row .ctl button { width: 40px; height: 40px; border-radius: 12px; border: 0; background: var(--s2); color: var(--sec); cursor: pointer; }
+.moverow { display: flex; gap: 8px; margin-top: 8px; }
+.moverow select { flex: 1; min-height: 52px; border-radius: 16px; border: 1px solid var(--line); background: var(--s1); color: var(--text); padding: 0 12px; font: inherit; }
