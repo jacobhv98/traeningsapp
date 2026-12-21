@@ -464,3 +464,12 @@ body[data-view="pas"] { padding-bottom: calc(var(--tabh) + 92px); }
 .inp { font-size: 34px; } .nums { gap: 3px; } .nums .u { font-size: 12px; } .nums .x { font-size: 16px; margin: 0 2px; }
 .sr { grid-template-columns: 26px minmax(0, 1fr) 52px; } .ck { width: 52px; height: 52px; }
 @media (max-width: 350px) { .inp { font-size: 28px; } .nums .u { font-size: 11px; } .sr { padding-right: 8px; } .ck { width: 46px; height: 46px; } .sr { grid-template-columns: 24px minmax(0, 1fr) 46px; } }
+
+/* Superset: tydelig vælger + dobbelt-input */
+.ssw { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 4px; }
+.ssw button { text-align: left; padding: 10px 12px; border-radius: 16px; border: 1px solid var(--line); background: var(--s1); color: var(--text); font: inherit; cursor: pointer; display: grid; gap: 1px; min-width: 0; }
+.ssw button b { color: var(--purple); font-size: 12px; } .ssw button span { font-weight: 700; font-size: 14px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ssw button small { font-size: 12px; }
+.ssw button.on { border-color: color-mix(in srgb, var(--purple) 60%, transparent); background: color-mix(in srgb, var(--purple) 14%, var(--s1)); }
+.sshint { margin: 4px 2px 10px; font-size: 13px; color: var(--sec); line-height: 1.5; } .sshint b { color: var(--text); }
+.slash { margin-left: 6px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--s2); color: var(--text); font: inherit; font-weight: 800; font-size: 13px; cursor: pointer; }
+.nums.dual .inp { font-size: 24px; letter-spacing: -.02em; } .nums.dual .u, .nums.dual .x { display: none; } .nums.dual { gap: 8px; }

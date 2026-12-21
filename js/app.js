@@ -328,7 +328,8 @@ function session() {
     <div class="vars">${['std', 'hyp', 'deload'].map(k => ex.variants?.[k]?.text ? `<div class="v var ${(s.block === k) ? 'on' : ''}"><b>${{ std: 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}${partner >= 0 ? `<div class="v"><b>Runde</b><span>${Math.min(entry.sets.length + 1, tgt.sets || 3)} af ${tgt.sets || 3}, ${esc(label(entry))} og ${esc(label(s.entries[partner]))} på skift</span></div>` : ''}<div class="v"><b>Pause</b><span>${pair && pair.first === ex && partner >= 0 ? 'ingen, videre til ' + esc(code(s.entries[partner]) || 'partner') : ex.restSec ? fmtRest(ex.restSec) : 'ingen'}</span></div></div>
     ${entry.swappedFrom ? `<p class="note-line amber">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `: ${esc(entry.swapNote)}` : ''}</p>` : ''}
     ${target && !goalAi && target.text ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
-    ${partner >= 0 ? `<div class="chips"><button class="chip ss" data-act="jump" data-i="${partner}">${icon('link')} Superset: ${esc(label(s.entries[partner]))}</button></div>` : ''}
+    ${partner >= 0 ? `<div class="ssw" role="group" aria-label="Superset, på skift">${[entry, s.entries[partner]].sort((x, y) => s.entries.indexOf(x) - s.entries.indexOf(y)).map(e => { const k = s.entries.indexOf(e), cur = k === idx, tot = Math.max(L.parseTarget(((exById(e.exerciseId)?.variants || {})[s.block] || (exById(e.exerciseId)?.variants || {}).std || {}).text || '').sets || 3, e.sets.length); return `<button class="${cur ? 'on' : ''}" data-act="jump" data-i="${k}" aria-pressed="${cur}"><b>${esc(code(e))}</b><span>${esc(e.name)}</span><small>${e.sets.length} af ${tot} sæt</small></button>`; }).join('')}</div>
+    <p class="sshint">På skift uden pause imellem. Skriv <b>50 // 60</b> og <b>10 // 12</b> for at logge begge på én gang. <button type="button" class="slash" data-act="slash">Indsæt //</button></p>` : ''}
     ${goalSets.length ? `<div class="goal ${goalAi ? 'ai' : ''}">
       <b class="goal-h">${goalAi ? `Din træner, uge ${target.week ?? L.weekInCycle(absWeek(), data.cycle.length)} (kg × reps)` : 'Mål i dag (kg × reps)'}</b>
       <ol class="goal-l">${goalSets.map((x, i) => `<li><span>Sæt ${i + 1}</span><b>${x.kg ? kgTxt(x.kg) + '×' : ''}${x.reps}</b></li>`).join('')}</ol>
@@ -428,6 +429,13 @@ function session() {
     inp.addEventListener('change', () => { clearTimeout(tm); commit(i); });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
   });
+  let lastInp = null;
+  app.querySelectorAll('input[data-row]').forEach(inp => {
+    inp.addEventListener('focus', () => { lastInp = inp; });
+    inp.addEventListener('input', () => { const dual = inp.value.includes('/'); inp.style.width = dual ? Math.max(inp.value.length + 1, 5) + 'ch' : ''; inp.closest('.nums')?.classList.toggle('dual', app.querySelector(`input[data-row="${inp.dataset.row}"][data-f="kg"]`).value.includes('/') || app.querySelector(`input[data-row="${inp.dataset.row}"][data-f="reps"]`).value.includes('/')); });
+  });
+  const sl = app.querySelector('.slash');
+  if (sl) { sl.addEventListener('pointerdown', (e) => e.preventDefault()); acts.slash = () => { const t = lastInp && app.contains(lastInp) ? lastInp : app.querySelector('.sr.nx input.kg'); if (!t) return; const p = t.selectionStart ?? t.value.length; t.value = t.value.slice(0, p) + ' // ' + t.value.slice(p); t.focus(); t.dispatchEvent(new Event('input')); }; }
   if (resting) startTick();
   const nm = app.querySelector('.ex-name');
   if (nm) { let x0 = 0, y0 = 0; nm.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
@@ -451,9 +459,23 @@ function startTick() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && location.hash.startsWith('#/pas') && rest) render(); });
 
 const num = (v) => parseFloat(String(v ?? '').replace(',', '.'));
-acts.done = ({ i }) => {
+// Dobbelt-logning i superset: kg "50 // 60" og/eller reps "10 // 12" = første og anden øvelse i samme runde.
+function doneDual(s, entry, kgs, reps, manual) {
+  const ex = exById(entry.exerciseId), pr = ex ? pairOf(passById(s.passId), ex) : null;
+  if (!pr) { if (manual) toast('"//" bruges i et superset. Lav først et superset.', true); return; }
+  const a = s.entries.findIndex(e => e.exerciseId === pr.first.id), b = s.entries.findIndex(e => e.exerciseId === pr.second.id);
+  const rA = parseInt(reps[0], 10), rB = parseInt(reps[1], 10);
+  if (a < 0 || b < 0 || !(rA > 0 && rB > 0) || kgs.some(x => String(x).trim() === '')) { if (manual) toast('Skriv begge værdier, fx 50 // 60 og 10 // 12', true); return; }
+  [[a, kgs[0], rA], [b, kgs[1], rB]].forEach(([k, kg, r]) => { const e = s.entries[k]; e.sets.push({ kg: num(kg) || 0, reps: r }); delete e.draft?.[e.sets.length - 1]; delete e.draft?.[e.sets.length]; e.skipped = undefined; });
+  const secs = pr.second.restSec || pr.first.restSec || 0;
+  if (secs) { rest = { until: Date.now() + secs * 1000, exId: pr.first.id, setIdx: s.entries[a].sets.length - 1 }; localStorage.setItem('traening.rest', JSON.stringify(rest)); }
+  s.cursor = a; upsert('sessions', s); toast('Begge sæt gemt'); render();
+}
+acts.done = ({ i }, el) => {
   const s = active(), entry = s.entries[s.cursor || 0];
   const val = (f) => { const el = app.querySelector(`input[data-row="${i}"][data-f="${f}"]`); return el.value.trim() !== '' ? el.value : el.placeholder; };
+  const dk = L.splitDual(val('kg')), dr = L.splitDual(val('reps'));
+  if (dk || dr) return doneDual(s, entry, dk || [val('kg'), val('kg')], dr || [val('reps'), val('reps')], !!el);
   const kg = num(val('kg')) || 0;
   const reps = parseInt(val('reps'), 10);
   if (!reps) return toast('Skriv antal reps', true);

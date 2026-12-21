@@ -161,5 +161,24 @@ export function toCsv(d) {
   }
   const acts = [row(['dato', 'type', 'minutter', 'km', 'tempo_min_pr_km', 'kcal', 'gns_puls', 'note', 'id'])];
   for (const a of d.activities.filter(a => !a.deleted)) acts.push(row([a.date, a.type, a.minutes, a.km, a.km && a.minutes ? (a.minutes / a.km).toFixed(2) : '', a.kcal, a.hr, a.note, a.id]));
-  return { 'sets.csv': '\ufeff' + sets.join('\n'), 'sessions.csv': '\ufeff' + sess.join('\n'), 'activities.csv': '\ufeff' + acts.join('\n') };
+  return { 'program.md': toProgramMd(d), 'sets.csv': '\ufeff' + sets.join('\n'), 'sessions.csv': '\ufeff' + sess.join('\n'), 'activities.csv': '\ufeff' + acts.join('\n') };
+}
+
+// "50 // 60" = 50 på første øvelse i et superset og 60 på den anden.
+export function splitDual(v) { const p = String(v ?? '').split('//').map(x => x.trim()); return p.length === 2 ? p : null; }
+
+// Læsbar udgave af programmet til AI (skrives ved synk som program.md)
+export function toProgramMd(d) {
+  const L = [`# Træningsprogram (genereres automatisk fra data.json, ret ikke her)`, '', `Cyklus: ${d.cycle.length} uger, deload uge ${d.cycle.deloadWeek || d.cycle.length}. Ret programmet i data.json (se PROGRAM-SKEMA.md).`, ''];
+  for (const p of d.program.passes) {
+    L.push(`## ${p.id}: ${p.name}`, p.focus ? `Fokus: ${p.focus}` : '', '', '**Opvarmning**', ...(p.warmup || []).map((w, i) => `${i + 1}. ${w.step} (${w.dose})`), '');
+    L.push('| Nr | id | Øvelse | Hele året | Hypertrofi | Deload | Pause | Superset med | Pauseøvelse |', '|---|---|---|---|---|---|---|---|---|');
+    p.exercises.forEach((e, i) => {
+      const code = e.group ? e.group : String(i + 1);
+      const partner = e.ssWith ? (p.exercises.find(x => x.id === e.ssWith)?.name || e.ssWith) : (p.exercises.find(x => x.ssWith === e.id)?.name ? '(par med ' + p.exercises.find(x => x.ssWith === e.id).name + ')' : '');
+      L.push(`| ${code} | ${e.id} | ${e.name} | ${e.variants?.std?.text || ''} | ${e.variants?.hyp?.text || ''} | ${e.variants?.deload?.text || ''} | ${e.restSec ? e.restSec + ' s' : ''} | ${partner} | ${e.pause ? e.pause.name + ' ' + (e.pause.dose || '') : ''} |`);
+    });
+    L.push('');
+  }
+  return L.join('\n');
 }
