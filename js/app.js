@@ -176,6 +176,24 @@ function warmup() {
 acts.wu = ({ i }) => { const s = active(); s.warmupDone[i] = !s.warmupDone[i]; upsert('sessions', s); render(); };
 
 // ---------------- Session (én øvelse ad gangen) ----------------
+let pzKeepOpen = false;
+const ytId = (u) => String(u || '').match(/(?:youtu\.be\/|[?&]v=|embed\/|shorts\/)([\w-]{11})/)?.[1] || null;
+function videoCard(url, inner) {
+  if (!url) return '';
+  const id = ytId(url);
+  if (!id) return `<a class="vid" href="${esc(url)}" target="_blank" rel="noopener">${icon('video')} Se video</a>`;
+  return `<details class="gd vd ${inner ? 'inner' : ''}" data-yt="${id}"><summary><span class="pz-ic vi">${icon('video')}</span><span class="pz-main"><b>Video</b><span>Se den her i appen</span></span><span class="pz-open">${icon('chevd')}</span></summary>
+    <div class="pz-body"><div class="vbox"></div><a class="vid" href="${esc(url)}" target="_blank" rel="noopener">${icon('video')} Åbn på YouTube</a></div></details>`;
+}
+document.addEventListener('toggle', (e) => {
+  const d = e.target; if (!d.matches?.('details.vd')) return;
+  const box = d.querySelector('.vbox'); if (!box) return;
+  if (!d.open) { box.innerHTML = ''; return; }
+  box.innerHTML = navigator.onLine
+    ? `<iframe src="https://www.youtube-nocookie.com/embed/${d.dataset.yt}?playsinline=1&rel=0" title="Video" loading="lazy" allow="fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
+    : '<p class="muted">Videoen kræver net. Linket herunder virker, når du er online.</p>';
+}, true);
+
 function session() {
   const s = active(); if (!s) return go('#/');
   const p = passById(s.passId);
@@ -193,10 +211,16 @@ function session() {
   const pz = ex.pause;
   const pzWhere = pz ? data.program.passes.flatMap(q => q.exercises.filter(x => x.pause?.name === pz.name).map(x => `${x.name} (${q.name})`)) : [];
   const isLast = idx === s.entries.length - 1;
+  const baseMob = +((pz?.dose || '').match(/(\d+)\s*[x×]/i)?.[1] || (pz?.dose || '').match(/\d+/)?.[0] || 2);
+  const mobTotal = Math.min(Math.max(entry.mobN || baseMob, baseMob, entry.mobDone || 0), 12), mobDone = entry.mobDone || 0;
+  const pzKeep = pzKeepOpen; pzKeepOpen = false;
   entry.draft ||= {};
   const show = (v) => (v === '' || v == null ? '' : typeof v === 'number' ? kgTxt(v) : v);
   const rowVal = (i, f) => (i < entry.sets.length ? entry.sets[i][f] : entry.draft[i]?.[f]);
+  const goalAi = !!(target?.sets?.length);
+  const goalSets = goalAi ? target.sets : (sugg?.sets || []);
   const ph = (i, f) => {
+    const g = goalSets[i]; if (g && g[f] != null && g[f] !== '') return show(g[f]);
     const nx = entry.sets.length;
     const v = i === nx ? (i === 0 ? sugg?.[f] ?? prev[0]?.[f] : entry.sets[i - 1]?.[f]) : prev[i]?.[f];
     return show(v ?? prev[prev.length - 1]?.[f] ?? (f === 'reps' ? tgt.repLo : ''));
@@ -252,14 +276,18 @@ function session() {
     <h1 class="ex-name">${code(entry) ? `<span class="code">${esc(code(entry))}</span>` : ''}${esc(entry.name)}</h1>
     <div class="vars">${['std', 'hyp', 'deload'].map(k => ex.variants?.[k]?.text ? `<div class="v ${(s.block === k) ? 'on' : ''}"><b>${{ std: 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}${partner >= 0 ? `<div class="v"><b>Runde</b><span>${Math.min(entry.sets.length + 1, tgt.sets || 3)} af ${tgt.sets || 3}, ${esc(label(entry))} og ${esc(label(s.entries[partner]))} på skift</span></div>` : ''}<div class="v"><b>Pause</b><span>${pair && pair.first === ex && partner >= 0 ? 'ingen, videre til ' + esc(code(s.entries[partner]) || 'partner') : ex.restSec ? fmtRest(ex.restSec) : 'ingen'}</span></div></div>
     ${entry.swappedFrom ? `<p class="note-line amber">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `: ${esc(entry.swapNote)}` : ''}</p>` : ''}
-    ${target ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
+    ${target && !goalAi && target.text ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
     <div class="chips">
       <button class="chip" data-act="openSwap">${icon('swap')} Udskift øvelse</button>
       <button class="chip" data-act="openMore">${icon('dots')} Note</button>
       ${partner >= 0 ? `<button class="chip ss" data-act="jump" data-i="${partner}">${icon('link')} Superset: ${esc(label(s.entries[partner]))}</button>` : ''}
       <button class="chip ${partner >= 0 ? '' : 'ghost'}" data-act="openSs">${icon('link')} ${partner >= 0 ? 'Ret superset' : 'Superset…'}</button>
     </div>
-    ${sugg ? `<button class="goal" data-act="why">Mål i dag ${kgTxt(sugg.kg)} kg × ${sugg.reps}<small>${esc(sugg.why)}</small></button>` : ''}
+    ${goalSets.length ? `<div class="goal ${goalAi ? 'ai' : ''}">
+      <b class="goal-h">${goalAi ? `Din træner, uge ${target.week ?? L.weekInCycle(absWeek(), data.cycle.length)}` : 'Mål i dag, appens regel (ingen AI-mål endnu)'}</b>
+      <ol class="goal-l">${goalSets.map((x, i) => `<li><span>Sæt ${i + 1}</span><b>${x.kg ? kgTxt(x.kg) + ' kg × ' : ''}${x.reps}${x.kg ? '' : ' reps'}</b></li>`).join('')}</ol>
+      <small>${esc(goalAi ? (target.text || '') : (sugg?.why || ''))}</small>
+    </div>` : ''}
     ${entry.skipped ? '<p class="note-line red">Sprunget over i dag</p>' : ''}
 
     <div class="big">
@@ -281,27 +309,27 @@ function session() {
       <div class="setbtns"><button class="addset" data-act="addset">${icon('plus')} Tilføj sæt</button>${(entry.extra || 0) > 0 && nRows > entry.sets.length ? `<button class="addset rm" data-act="rmset" aria-label="Fjern det sidste tomme sæt">${icon('x')} Fjern sæt</button>` : ''}</div>
     </div>
 
-    ${pz ? `<details class="pz ${pz.kind}">
+    ${pz ? `<details class="pz ${pz.kind}" ${pzKeep ? 'open' : ''}>
       <summary>
         <span class="pz-ic">${icon(pz.kind === 'skulder' ? 'shield' : 'move')}</span>
         <span class="pz-main"><small>Mellem sæt, ${pz.kind === 'skulder' ? 'skulder' : 'mobilitet'}</small><b>${esc(pz.name)}</b><span>${esc(pz.dose)}</span></span>
         <span class="pz-open">${icon('chevd')}</span>
       </summary>
       <div class="pz-body">
+        <h4>Udført i dag <span id="mobcnt" class="mobcnt">${mobDone} af ${mobTotal} sæt</span></h4>
+        <div class="mob">${Array.from({ length: mobTotal }, (_, i) => `<button type="button" class="mc ${i < mobDone ? 'on' : ''}" data-act="mob" data-n="${i + 1}" aria-label="Sæt ${i + 1} af pauseøvelsen">${i + 1}</button>`).join('')}<button type="button" class="mc plus" data-act="mobAdd" aria-label="Tilføj sæt">${icon('plus')}</button></div>
         ${pz.steps ? `<h4>Sådan gør du</h4><p>${esc(pz.steps)}</p>` : ''}
         ${pz.why ? `<h4>Formål og kilde</h4><p>${esc(pz.why)}</p>` : ''}
         ${pzWhere.length ? `<h4>Køres mellem sæt på</h4><p>${pzWhere.map(w => esc(w)).join('<br>')}</p>` : ''}
-        ${pz.link ? `<a class="vid" href="${esc(pz.link)}" target="_blank" rel="noopener">${icon('video')} Se video</a>` : ''}
+        ${videoCard(pz.link, true)}
       </div>
     </details>` : ''}
 
-    ${(ex.steps || ex.focus || ex.why || ex.notes || ex.video) ? `<div class="guide">
-      ${ex.steps ? `<h3>Sådan gør du</h3><p>${esc(ex.steps)}</p>` : ''}
-      ${ex.focus ? `<h3>Fokus</h3><p>${esc(ex.focus)}</p>` : ''}
-      ${ex.notes ? `<h3>Noter</h3><p>${esc(ex.notes)}</p>` : ''}
-      ${ex.why ? `<h3>Hvorfor (videnskab)</h3><p>${esc(ex.why)}</p>` : ''}
-      ${ex.video ? `<a class="vid" href="${esc(ex.video)}" target="_blank" rel="noopener">${icon('video')} Se video-guide</a>` : ''}
-    </div>` : ''}
+    ${(ex.steps || ex.focus || ex.notes) ? `<details class="gd"><summary><span class="pz-main"><b>Sådan gør du</b><span>Trin og fokus</span></span><span class="pz-open">${icon('chevd')}</span></summary>
+      <div class="pz-body">${ex.steps ? `<p>${esc(ex.steps)}</p>` : ''}${ex.focus ? `<h4>Fokus</h4><p>${esc(ex.focus)}</p>` : ''}${ex.notes ? `<h4>Noter</h4><p>${esc(ex.notes)}</p>` : ''}</div></details>` : ''}
+    ${ex.why ? `<details class="gd why"><summary><span class="pz-main"><b>Hvorfor jeg laver den her</b><span>Videnskaben bag</span></span><span class="pz-open">${icon('chevd')}</span></summary>
+      <div class="pz-body"><p>${esc(ex.why)}</p></div></details>` : ''}
+    ${videoCard(ex.video, false)}
 
     <dialog class="sheet" id="more">
       <form method="dialog" class="sheet-in">
@@ -411,9 +439,23 @@ acts.rmset = () => {
   upsert('sessions', s); render();
 };
 acts.addset = () => { const s = active(), e = s.entries[s.cursor || 0]; e.extra = (e.extra || 0) + 1; upsert('sessions', s); render(); };
+const setMob = (entry, n) => { entry.mobDone = Math.max(0, n); };
+acts.mob = ({ n }) => {
+  const s = active(), entry = s.entries[s.cursor || 0];
+  setMob(entry, (entry.mobDone || 0) === +n ? +n - 1 : +n);
+  upsert('sessions', s);
+  app.querySelectorAll('.mc[data-n]').forEach(b => b.classList.toggle('on', +b.dataset.n <= entry.mobDone));
+  const c = $('#mobcnt'); if (c) c.textContent = `${entry.mobDone} af ${app.querySelectorAll('.mc[data-n]').length} sæt`;
+};
+acts.mobAdd = () => {
+  const s = active(), entry = s.entries[s.cursor || 0];
+  const cur = app.querySelectorAll('.mc[data-n]').length;
+  entry.mobN = Math.min(cur + 1, 12); upsert('sessions', s); pzKeepOpen = true; render();
+};
 acts.pz = ({ v }) => {
   const s = active(), entry = s.entries[s.cursor || 0];
   if (rest) entry.pauseDone[rest.setIdx] = v === '1';
+  if (v === '1') setMob(entry, Math.max(entry.mobDone || 0, entry.pauseDone.filter(Boolean).length));
   upsert('sessions', s); toast('Pauseøvelse udført');
   rest = null; localStorage.removeItem('traening.rest'); render();
 };
@@ -467,7 +509,8 @@ acts.finish = () => {
   const s = active();
   const done = s.entries.filter(e => e.sets.length).length;
   const nSets = s.entries.reduce((n, e) => n + e.sets.length, 0), vol = Math.round(s.entries.reduce((n, e) => n + e.sets.reduce((m, x) => m + (+x.kg || 0) * (+x.reps || 0), 0), 0));
-  if (!confirm(`Afslut ${passById(s.passId)?.name}?\n\n${done} af ${s.entries.length} øvelser, ${nSets} sæt, ${vol} kg samlet løftet.`)) return;
+  const mob = s.entries.reduce((n, e) => n + (e.mobDone || 0), 0);
+  if (!confirm(`Afslut ${passById(s.passId)?.name}?\n\n${done} af ${s.entries.length} øvelser, ${nSets} sæt, ${vol} kg samlet løftet${mob ? `, mobilitet ${mob} sæt` : ''}.`)) return;
   app.querySelectorAll('dialog[open]').forEach(d => d.close());
   const wBefore = absWeek();
   s.weekNo ||= wBefore; s.status = 'done'; s.finishedAt = L.now(); upsert('sessions', s);
@@ -492,19 +535,24 @@ function spark(vals) {
 }
 function history(exId) {
   if (exId) return historyDetail(exId);
-  app.innerHTML = `<section class="pad"><h1 class="display">Historik</h1>
-    <p class="muted">Tryk på en øvelse for at se din udvikling.</p>
-    ${data.program.passes.map(p => `<h2 class="h2">${esc(p.name)}</h2><ul class="list hl">
+  const wk = absWeek(), doneWk = data.sessions.filter(s => s.status === 'done' && !s.deleted && s.weekNo === wk);
+  const setsWk = doneWk.reduce((n, s) => n + s.entries.reduce((m, e) => m + e.sets.length, 0), 0);
+  const mon = new Date(L.today() + 'T00:00:00'); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+  const actWk = data.activities.filter(x => !x.deleted && x.date >= mon.toLocaleDateString('sv-SE')).length;
+  app.innerHTML = `<section class="pad hpage"><h1 class="display">Historik</h1>
+    <div class="hsum"><div><b>${doneWk.length}</b><small>pas denne uge</small></div><div><b>${setsWk}</b><small>sæt logget</small></div><div><b>${actWk}</b><small>aktiviteter</small></div></div>
+    ${data.program.passes.map(p => `<h2 class="h2">${esc(p.name)}</h2><div class="hcards">
       ${p.exercises.map(e => { const ser = seriesFor(e.id), vals = ser.map(q => METRICS.kg[2](q)).filter(v => v > 0), last = ser[ser.length - 1];
-        const d = vals.length > 1 ? vals[vals.length - 1] - vals[vals.length - 2] : 0;
-        return `<li><a href="#/historik/${e.id}"><span class="hl-main"><b>${esc(e.name)}</b><span>${last ? esc(L.fmtSets(last.sets) || '–') : '<i class="muted">ingen data</i>'}</span></span>${spark(vals.slice(-8))}<span class="delta ${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${vals.length > 1 ? (d > 0 ? '+' : '') + kgTxt(d) : ''}</span></a></li>`; }).join('')}
-    </ul>`).join('')}
+        const d = vals.length > 1 ? vals[vals.length - 1] - vals[vals.length - 2] : 0, best = vals.length ? Math.max(...vals) : 0;
+        return `<a class="hcard" href="#/historik/${e.id}"><div class="hc-top"><b>${esc(e.name)}</b>${vals.length > 1 && d ? `<span class="pill ${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${d > 0 ? '+' : ''}${kgTxt(d)}</span>` : ''}</div>
+          <div class="hc-body"><div class="hc-txt"><span>${last ? esc(L.fmtSets(last.sets) || '–') : '<i class="muted">Ingen data endnu</i>'}</span>${best ? `<small>Bedste ${kgTxt(best)} · ${ser.length} logninger</small>` : ''}</div>${spark(vals.slice(-8))}</div></a>`; }).join('')}
+    </div>`).join('')}
     ${pastSessions()}
   </section>`;
 }
 function pastSessions() {
-  const list = data.sessions.filter(s => s.status === 'done' && !s.deleted).sort((a, b) => L.sortKey(b) - L.sortKey(a)).slice(0, 20);
-  return `<h2 class="h2">Seneste pas</h2><ul class="list">${list.map(s => `<li><span><b>Pas ${esc(s.passId)}</b> uge ${s.week}${s.block === 'deload' ? ' (deload)' : ''}</span><span class="muted">${s.date ? fmtDate(s.date) : 'importeret'}, ${s.entries.filter(e => e.sets.length).length} øvelser</span></li>`).join('') || '<li class="muted">Ingen færdige pas endnu.</li>'}</ul>`;
+  const list = data.sessions.filter(s => s.status === 'done' && !s.deleted).sort((a, b) => L.sortKey(b) - L.sortKey(a)).slice(0, 12);
+  return `<h2 class="h2">Seneste pas</h2><div class="hcards">${list.map(s => { const n = s.entries.reduce((m, e) => m + e.sets.length, 0); return `<div class="hcard slim"><div class="hc-top"><b>Pas ${esc(s.passId)}</b><span class="muted">${s.date ? fmtDate(s.date) : 'importeret'}</span></div><small class="muted">Uge ${s.week}${s.block === 'deload' ? ', deload' : ''} · ${s.entries.filter(e => e.sets.length).length} øvelser · ${n} sæt</small></div>`; }).join('') || '<p class="muted">Ingen færdige pas endnu.</p>'}</div>`;
 }
 acts.hMetric = ({ m }) => { hMetric = m; hSel = null; render(); };
 acts.hRange = ({ r }) => { hRange = r; hSel = null; render(); };
@@ -524,16 +572,17 @@ function historyDetail(exId) {
   app.innerHTML = `<section class="pad">
     <a class="crumb" href="#/historik">Historik</a>
     <h1 class="display small">${esc(ex?.name || exId)}</h1>
-    ${pts.length ? `<div class="stats"><div><small>Bedste</small><b>${kgTxt(pts[best].v)} ${unit}</b></div><div><small>Seneste</small><b>${kgTxt(last.v)} ${unit}</b></div><div><small>Siden start</small><b>${pts.length > 1 ? (last.v - first.v > 0 ? '+' : '') + kgTxt(last.v - first.v) : '–'}</b></div><div><small>Logninger</small><b>${pts.length}</b></div></div>` : ''}
+    ${pts.length ? `<div class="stats two"><div><small>Bedste</small><b>${kgTxt(pts[best].v)} ${unit}</b></div><div><small>Seneste</small><b>${kgTxt(last.v)} ${unit}</b></div><div><small>Siden start</small><b>${pts.length > 1 ? (last.v - first.v > 0 ? '+' : '') + kgTxt(last.v - first.v) : '–'}</b></div><div><small>Logninger</small><b>${pts.length}</b></div></div>` : ''}
     ${noKg ? '' : `<div class="seg" role="group" aria-label="Vis">${Object.entries(METRICS).map(([k, v]) => `<button class="${hMetric === k ? 'on' : ''}" data-act="hMetric" data-m="${k}">${v[0]}</button>`).join('')}</div>`}
     <div class="seg" role="group" aria-label="Periode">${[['8', 'Seneste 8'], ['alle', 'Alle']].map(([k, t]) => `<button class="${hRange === k ? 'on' : ''}" data-act="hRange" data-r="${k}">${t}</button>`).join('')}</div>
     ${pts.length > 1 ? lineChart(pts, sel, best, unit) : '<p class="muted">Grafen vises, når der er to eller flere logninger.</p>'}
     ${pts.length ? `<div class="readout"><b>${esc(lab(pts[sel]))}${pts[sel].s.block === 'deload' ? ', deload' : ''}</b><span>${esc(L.fmtSets(pts[sel].sets))}</span>${pts[sel].h.entry.note ? `<small>${esc(pts[sel].h.entry.note)}</small>` : ''}${sel === best ? '<em>Personlig rekord</em>' : ''}</div>` : ''}
-    <table class="hist"><thead><tr><th>Hvornår</th><th>Sæt</th></tr></thead><tbody>
-    ${ser.slice().reverse().map(({ s, h }) => `<tr><td>${s.date ? fmtDate(s.date) : 'importeret'}<small>uge ${s.week}${s.block === 'deload' ? ', deload' : ''}</small></td>
-      <td>${esc(L.fmtSets(h.entry.sets)) || '–'}${h.entry.swappedFrom ? `<small>byttet: ${esc(h.entry.name)}</small>` : ''}${h.entry.note ? `<small>${esc(h.entry.note)}</small>` : ''}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Ingen logninger endnu.</td></tr>'}
-    </tbody></table></section>`;
+    <h2 class="h2">Alle logninger</h2>
+    <div class="hcards">${ser.slice().reverse().map(({ s, h }) => `<div class="hcard slim"><div class="hc-top"><b>${s.date ? fmtDate(s.date) : 'Importeret'}</b><span class="muted">uge ${s.week}${s.block === 'deload' ? ', deload' : ''}</span></div>
+      <div class="setpills">${h.entry.sets.map(x => `<span>${x.kg ? kgTxt(x.kg) + ' × ' : ''}${x.reps}</span>`).join('') || '<span class="muted">Ingen sæt</span>'}</div>
+      ${h.entry.mobDone ? `<small class="muted">Mobilitet: ${h.entry.mobDone} sæt</small>` : ''}${h.entry.swappedFrom ? `<small class="muted">Byttet: ${esc(h.entry.name)}</small>` : ''}${h.entry.note ? `<small>${esc(h.entry.note)}</small>` : ''}</div>`).join('') || '<p class="muted">Ingen logninger endnu.</p>'}</div></section>`;
 }
+
 function lineChart(pts, sel, best, unit) {
   const W = 340, H = 200, PL = 36, PR = 12, PT = 14, PB = 26;
   const vs = pts.map(p => p.v), lo0 = Math.min(...vs), hi0 = Math.max(...vs), pad = (hi0 - lo0 || hi0 || 1) * 0.15, lo = Math.max(0, lo0 - pad), hi = hi0 + pad;

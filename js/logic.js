@@ -99,14 +99,17 @@ export const sortKey = (s) => (s.date ? toDate(s.date).getTime() : 0) + (s.week 
 export function suggestNext(history, variant, block) {
   const last = history[0]?.entry.sets?.filter(x => x.kg > 0 && x.reps > 0);
   if (!last || !last.length) return null;
-  const { repLo, repHi } = parseTarget(variant?.text || '');
+  const { sets: nTgt, repLo, repHi } = parseTarget(variant?.text || '');
+  const n = Math.max(nTgt || last.length, 1);
+  const lastAt = (j) => last[Math.min(j, last.length - 1)];
   const top = Math.max(...last.map(x => +x.kg));
-  if (block === 'deload') return { kg: Math.round(top * 0.6 / 2.5) * 2.5, reps: repLo || last[0].reps, why: 'Deload: ca. 60 % af sidste vægt, let og kontrolleret' };
+  const build = (f) => Array.from({ length: n }, (_, j) => f(lastAt(j), j));
+  const wrap = (sets, why) => ({ sets, kg: sets[0].kg, reps: sets[0].reps, why });
+  if (block === 'deload') return wrap(build(x => ({ kg: Math.round(+x.kg * 0.6 / 2.5) * 2.5, reps: repLo || x.reps })), 'Deload: ca. 60 % af sidste vægt, let og kontrolleret');
   if (!repHi || !repLo) return null;
   const atTop = last.filter(x => +x.kg === top);
-  if (atTop.every(x => +x.reps >= repHi)) return { kg: top + 2.5, reps: repLo, why: `Alle sæt ramte ${repHi} reps sidst, så vægten stiger 2,5 kg` };
-  const min = Math.min(...atTop.map(x => +x.reps));
-  return { kg: top, reps: Math.min(min + 1, repHi), why: `Samme vægt som sidst, prøv én rep mere (mål ${repHi})` };
+  if (atTop.every(x => +x.reps >= repHi)) return wrap(build(() => ({ kg: top + 2.5, reps: repLo })), `Alle sæt ramte ${repHi} reps sidst, så vægten stiger 2,5 kg`);
+  return wrap(build(x => ({ kg: +x.kg, reps: Math.min(+x.reps + 1, repHi) })), `Hvert sæt sigter én rep over sidst (højst ${repHi})`);
 }
 
 // ---------- Synk: flet to datasæt pr. post (nyeste updatedAt vinder) ----------
