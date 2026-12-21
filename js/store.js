@@ -53,6 +53,21 @@ async function gh(method, body, path = cfg.path) {
   return res.json();
 }
 
+// Ernæring: privat fil ernaering.json (skrives kun af AI-skillen, appen læser). Kopi i localStorage, hentes højst hver 6. time.
+const ERN = 'traening.ernaering.v1';
+export const ernaeringCache = () => { try { return JSON.parse(localStorage.getItem(ERN) || 'null'); } catch { return null; } };
+export async function fetchErnaering(force = false) {
+  const c = ernaeringCache();
+  if (!cfg.token || (!force && c && Date.now() - c.fetchedAt < 6 * 3600e3)) return false;
+  try {
+    const r = await gh('GET', undefined, 'ernaering.json');
+    if (!r) return false;
+    const d = JSON.parse(b64decode(r.content));
+    localStorage.setItem(ERN, JSON.stringify({ fetchedAt: Date.now(), d }));
+    return true;
+  } catch { return false; }
+}
+
 // Hent fjern-data, flet med lokale data, skriv det flettede tilbage. Én GET + højst én PUT.
 // ---- Automatisk synk + bekræftelse ----
 // Hver ændring planlægger en synk efter 2,5 sek. Efter upload hentes filen igen og sammenlignes,

@@ -1,4 +1,4 @@
-import { data, cfg, save, saveCfg, upsert, touch, sync, replaceData, runSync, syncStatus, onSyncStatus } from './store.js';
+import { data, cfg, save, saveCfg, upsert, touch, sync, replaceData, runSync, syncStatus, onSyncStatus, fetchErnaering, ernaeringCache } from './store.js';
 import * as L from './logic.js';
 
 const $ = (s) => document.querySelector(s);
@@ -13,6 +13,7 @@ const ICONS = {
   chev: '<path d="M9 6l6 6-6 6"/>', chevl: '<path d="M15 6l-6 6 6 6"/>', chevd: '<path d="M6 9l6 6 6-6"/>', link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/>', dots: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z"/>', pulse: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
   move: '<circle cx="12" cy="5" r="2"/><path d="M12 7v6l-4 6M12 13l4 6M7 10h10"/>', shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>',
+  leaf: '<path d="M5 19c0-8 5-14 15-14 0 9-5 15-13 15M5 19c2-5 5-8 9-10"/>', wave: '<path d="M2 12c2.5-4 4.5-4 7 0s4.5 4 7 0 4-4 6-2"/>',
   video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3z"/>',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -42,7 +43,7 @@ const beep = () => { try { if (!audioCtx) return; const o = audioCtx.createOscil
 // ---------------- Router ----------------
 const routes = {
   '': home, opvarmning: warmup, pas: session, historik: history, aktivitet: activity,
-  program: programView, indstillinger: settings, mere: moreView, faerdig: doneView,
+  program: programView, indstillinger: settings, mere: moreView, faerdig: doneView, ernaering: ernaeringView,
 };
 function render() {
   clearInterval(tick); tick = null;
@@ -91,6 +92,40 @@ function moreView() {
     </div>
   </section>`;
 }
+
+// ---------------- Ernæring (læsevisning, data fra ernaering.json) ----------------
+const MND = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+const dkDato = (iso) => { const [y, m, d] = String(iso).split('-').map(Number); return d ? `${d}. ${MND[m - 1]} ${y}` : esc(iso); };
+const nutCard = (ic, title, sub, body, open = false) => `<details class="gd nut" ${open ? 'open' : ''}><summary><span class="pz-ic">${icon(ic)}</span><span class="pz-main"><b>${title}</b><span>${sub}</span></span><span class="pz-open">${icon('chevd')}</span></summary><div class="pz-body">${body}</div></details>`;
+function ernaeringView() {
+  const c = ernaeringCache(), d = c?.d;
+  if (!d) {
+    app.innerHTML = `<section class="pad"><h1 class="display">Ernæring</h1>
+      <div class="empty"><b>Ingen ernæring hentet endnu</b><p>${cfg.token ? 'Henter…' : 'Slå synkronisering til under Mere → Indstillinger.'} Bed derefter din personlige træner om "opdatér ernæring i appen".</p></div></section>`;
+    fetchErnaering(true).then(ok => { if (ok && location.hash.startsWith('#/ernaering')) ernaeringView(); });
+    return;
+  }
+  const li = (arr, cls) => `<ul class="nl ${cls}">${arr.map(x => `<li><b>${esc(x.navn)}</b><span>${esc(x.hvorfor)}</span></li>`).join('')}</ul>`;
+  const s = d.systemer, m = d.mindfulness || [];
+  const anb = `<p>${esc(d.anbefaling.tekst)}</p>
+    <div class="nmal">${(d.anbefaling.mål || []).map(x => `<div><small>${esc(x.label)}</small><b>${esc(x.vaerdi)}</b></div>`).join('')}</div>
+    <h4 class="nh more">Spis mere</h4>${li(d.spisMere, 'more')}
+    <h4 class="nh less">Undgå</h4>${li(d.undgaa, 'less')}`;
+  const sys = `<ol class="nsys">${s.top5.map(x => `<li><b>${esc(x.titel)}</b><span>${esc(x.tekst)}</span></li>`).join('')}</ol>
+    <h4 class="nh">Når jeg er snacksulten</h4><p>${esc(s.naarSnacksulten.test)}</p>
+    <p class="nlead">Vælg én, i en skål, ved bordet:</p><ul class="nplain">${s.naarSnacksulten.valg.map(v => `<li>${esc(v)}</li>`).join('')}</ul>
+    <h4 class="nh">Efter et fald</h4><p>${esc(s.efterFald)}</p>`;
+  const mind = m.map((x, i) => nutCard('wave', `${i + 1}. ${esc(x.navn)}`, esc(x.hvornaar), `<ol class="nstep">${x.trin.map(t => `<li>${esc(t)}</li>`).join('')}</ol><small class="nsrc">Kilde: ${esc(x.kilde)}</small>`).replace('class="gd nut"', `class="gd nut inner" id="mind${i}"`)).join('');
+  app.innerHTML = `<section class="pad"><h1 class="display">Ernæring</h1>
+    <p class="nupd">Opdateret ${dkDato(d.updatedAt)}</p>
+    <div class="trang"><div><b>Trang nu?</b><span>Observer den, sæt 15 minutter på, og gå i seng, hvis du er træt.</span></div><button class="btn" data-act="trang">Vis trin</button></div>
+    ${nutCard('leaf', 'Anbefaling', esc(d.anbefaling.titel), anb, true)}
+    ${nutCard('list', 'Mine systemer', 'Fem faste regler mod cravings', sys)}
+    <details class="gd nut" id="mindsec"><summary><span class="pz-ic">${icon('wave')}</span><span class="pz-main"><b>Top 5 mindfulness</b><span>Når trangen kommer</span></span><span class="pz-open">${icon('chevd')}</span></summary><div class="pz-body">${mind}</div></details>
+  </section>`;
+  fetchErnaering().then(ok => { if (ok && location.hash.startsWith('#/ernaering') && !document.querySelector('details.nut[open] ~ *:focus')) ernaeringView(); });
+}
+acts.trang = () => { const sec = $('#mindsec'), first = $('#mind0'); if (sec) sec.open = true; if (first) { first.open = true; first.scrollIntoView({ block: 'center' }); } };
 
 // ---------------- Hjem ----------------
 function heroInfo(p) {
