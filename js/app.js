@@ -93,6 +93,13 @@ function moreView() {
 }
 
 // ---------------- Hjem ----------------
+function heroInfo(p) {
+  if (!p) return '';
+  const sec = p.exercises.reduce((n, e) => { const t = L.parseTarget((e.variants?.[block()] || e.variants?.std || {}).text || ''); return n + (t.sets || 3) * ((e.restSec || 90) + 40); }, 0);
+  const mins = Math.max(10, Math.round(sec / 300) * 5);
+  const names = p.exercises.slice(0, 3).map(e => esc(e.name)).join(', ');
+  return `<p class="est"><b>${p.exercises.length} øvelser</b> · ca. ${mins} min</p><p class="peekline">${names}${p.exercises.length > 3 ? ` og ${p.exercises.length - 3} mere` : ''}</p>`;
+}
 function home() {
   const w = week(), b = block(), a = active();
   if (!data.program.passes.length) return onboarding();
@@ -117,7 +124,7 @@ function home() {
     <article class="hero">
       <span class="lab">${a ? 'I gang' : 'Næste pas'}</span>
       <h2>${esc(hero.name)}</h2>
-      <ul class="peek">${peek}</ul>
+      ${heroInfo(hero)}
       ${a ? '<a class="go" href="#/pas">Fortsæt passet</a>' : `<button class="go" data-act="start" data-pass="${hero.id}">Start pas</button>`}
     </article>`}
     <h3 class="h3">${allDone ? 'Vælg et pas til ekstra træning' : 'Vælg selv et andet pas'}<span class="cnt">${passes.length - undone.length} af ${passes.length} færdige</span></h3>

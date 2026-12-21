@@ -419,3 +419,6 @@ body { background: radial-gradient(110% 38% at 50% -6%, rgba(255,106,61,.13), tr
 .hcard { content-visibility: auto; contain-intrinsic-size: auto 96px; } .hcard[hidden] { display: none; }
 .pill.pr { background: color-mix(in srgb, var(--amber) 20%, transparent); color: var(--amber); }
 .atype button { min-height: 44px; }
+
+.est { margin: 4px 0 2px; font-size: 17px; font-weight: 600; } .est b { font-weight: 800; }
+.peekline { margin: 0 0 18px; font-size: 14px; line-height: 1.4; opacity: .72; }
