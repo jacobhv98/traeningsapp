@@ -164,9 +164,6 @@ export function toCsv(d) {
   return { 'program.md': toProgramMd(d), 'sets.csv': '\ufeff' + sets.join('\n'), 'sessions.csv': '\ufeff' + sess.join('\n'), 'activities.csv': '\ufeff' + acts.join('\n') };
 }
 
-// "50 // 60" = 50 på første øvelse i et superset og 60 på den anden.
-export function splitDual(v) { const p = String(v ?? '').split('//').map(x => x.trim()); return p.length === 2 ? p : null; }
-
 // Læsbar udgave af programmet til AI (skrives ved synk som program.md)
 export function toProgramMd(d) {
   const L = [`# Træningsprogram (genereres automatisk fra data.json, ret ikke her)`, '', `Cyklus: ${d.cycle.length} uger, deload uge ${d.cycle.deloadWeek || d.cycle.length}. Ret programmet i data.json (se PROGRAM-SKEMA.md).`, ''];

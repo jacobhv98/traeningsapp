@@ -15,7 +15,15 @@ const ICONS = {
   move: '<circle cx="12" cy="5" r="2"/><path d="M12 7v6l-4 6M12 13l4 6M7 10h10"/>', shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>',
   leaf: '<path d="M5 19c0-8 5-14 15-14 0 9-5 15-13 15M5 19c2-5 5-8 9-10"/>', wave: '<path d="M2 12c2.5-4 4.5-4 7 0s4.5 4 7 0 4-4 6-2"/>',
   video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3z"/>',
+  steps: '<path d="M4 6h2M4 12h2M4 18h2M9 6h11M9 12h11M9 18h7"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/>',
+  reps: '<path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4"/>',
+  book: '<path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h9"/>',
 };
+// Fri tekst → punkter: deler ved linjeskift eller ny sætning, så teknik kan skimmes i fitnesscentret.
+const bullets = (t) => String(t || '').split(/\n+|(?<=\.)\s+(?=[A-ZÆØÅ0-9])/).map(x => x.trim().replace(/\.$/, '')).filter(Boolean);
+const ulOf = (t) => { const b = bullets(t); return b.length > 1 ? `<ul class="tips">${b.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : `<p>${esc(t)}</p>`; };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 const kgTxt = (n) => (n == null ? '–' : String(+n.toFixed(2)).replace('.', ','));
 const BLOCK = { std: 'Standard', hyp: 'Hypertrofi-blok', deload: 'Deload' };
@@ -35,26 +43,36 @@ const block = () => L.activeBlock(data.cycle, week());
 let rest = JSON.parse(localStorage.getItem('traening.rest') || 'null'); // { until, exId, setIdx }
 let tick = null;
 let wl = null, audioCtx = null;
-const wake = async () => { if (wl || !cfg.wake || !('wakeLock' in navigator)) return; try { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); } catch {} };
+const wake = async () => { if (wl || cfg.wake === false || !('wakeLock' in navigator)) return; try { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); } catch {} };
 const unwake = () => { try { wl?.release(); } catch {} wl = null; };
 const unlockAudio = () => { try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch {} };
-const beep = () => { try { if (!audioCtx) return; const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.18; o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.28); } catch {} };
+const beep = async () => { try { if (!audioCtx) return; if (audioCtx.state !== 'running') await audioCtx.resume(); const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.18; o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.28); } catch {} };
 
 // ---------------- Router ----------------
 const routes = {
   '': home, opvarmning: warmup, pas: session, historik: history, aktivitet: activity,
   program: programView, indstillinger: settings, mere: moreView, faerdig: doneView, ernaering: ernaeringView,
 };
+// Brugeren er i gang med at skrive eller har en dialog åben: tegn ikke hele siden om (tekst og tastatur ville forsvinde).
+const busy = () => document.activeElement?.matches?.('input,textarea,select') || !!app.querySelector('dialog[open]');
+// Scroll kun til toppen ved sideskift, ikke når samme side tegnes om (fx plus ved mobilitet eller "Tilføj sæt").
+let lastHash = null;
 function render() {
   clearInterval(tick); tick = null;
+  const newPage = location.hash !== lastHash; lastHash = location.hash;
+  if (newPage) focusNext = true;
   const [name, ...args] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  // Samme side tegnes om: husk åbne kort og scroll-position, så intet hopper.
+  const sig = (d) => d.className + '|' + (d.querySelector('summary')?.textContent.trim().slice(0, 40) || '');
+  const keepOpen = newPage ? [] : [...app.querySelectorAll('details[open]')].map(sig), y = window.scrollY;
   (routes[name] || home)(...args);
+  if (!newPage) { app.querySelectorAll('details').forEach(d => { if (keepOpen.includes(sig(d))) d.open = true; }); window.scrollTo(0, y); }
   document.body.dataset.view = name || 'home';
   if (name === 'pas') wake(); else unwake();
   document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === ({ program: 'mere', indstillinger: 'mere', opvarmning: '', faerdig: '', pas: '' }[name] ?? (name || ''))));
-  window.scrollTo(0, 0);
+  if (newPage) window.scrollTo(0, 0);
 }
-const go = (h) => { if (location.hash === h) render(); else location.hash = h; };
+const go =(h) => { if (location.hash === h) render(); else location.hash = h; };
 window.addEventListener('hashchange', render);
 
 // Én klik-handler for hele appen: data-act="navn" + data-* som argumenter
@@ -78,6 +96,8 @@ function doneView(id) {
     ${wk ? `<p class="fin-wk">Uge ${wk} er færdig. Næste uge er klar.</p>` : ''}
     <div class="stats two"><div><small>Sæt</small><b>${nSets}</b></div><div><small>Samlet løftet</small><b>${vol} kg</b></div><div><small>Tid</small><b>${mins ? mins + ' min' : '–'}</b></div><div><small>Mobilitet</small><b>${mob ? mob + ' sæt' : '–'}</b></div></div>
     ${prs.length ? `<h2 class="h2">Nye rekorder</h2><div class="hcards">${prs.map(n => `<div class="hcard slim"><div class="hc-top"><b>${esc(n)}</b><span class="pill up">PR</span></div></div>`).join('')}</div>` : ''}
+    ${(() => { const aw = absWeek(), nx = data.program.passes.find(q => !data.sessions.some(x => x.passId === q.id && x.status === 'done' && !x.deleted && !x.imported && x.weekNo === aw));
+      return nx ? `<p class="fin-next">Næste pas: <b>${esc(nx.id)} ${esc(nx.name)}</b></p>` : ''; })()}
     <div class="syncline">${syncChip()}</div>
     <a class="btn primary wide" href="#/">Tilbage til forsiden</a>
   </section>`;
@@ -101,7 +121,7 @@ function ernaeringView() {
   const c = ernaeringCache(), d = c?.d;
   if (!d) {
     app.innerHTML = `<section class="pad"><h1 class="display">Ernæring</h1>
-      <div class="empty"><b>Ingen ernæring hentet endnu</b><p>${cfg.token ? 'Henter…' : 'Slå synkronisering til under Mere → Indstillinger.'} Bed derefter din personlige træner om "opdatér ernæring i appen".</p></div></section>`;
+      <div class="empty"><b>Ingen ernæring hentet endnu</b><p>${cfg.token ? 'Henter…' : 'Siden henter din kostplan fra din private GitHub. Slå synk til først.'} Bed derefter din personlige træner om "opdatér ernæring i appen".</p>${cfg.token ? '' : '<a class="btn primary wide" href="#/indstillinger">Slå synk til</a>'}</div></section>`;
     fetchErnaering(true).then(ok => { if (ok && location.hash.startsWith('#/ernaering')) ernaeringView(); });
     return;
   }
@@ -150,10 +170,15 @@ function home() {
   const hero = a ? passById(a.passId) : undone[0];
   const rowsOf = allDone ? passes : passes.filter(p => p !== hero);
   const dl = data.cycle.deloadWeek || 8;
+  // Sidste gang et pas blev gennemført (alle uger), og om et pas i gang er glemt fra en tidligere dag.
+  const lastDone = (pid) => data.sessions.filter(s => s.passId === pid && s.status === 'done' && !s.deleted && s.date).map(s => s.date).sort().pop();
+  const stale = a && a.date && a.date < L.today();
   const peek = hero ? hero.exercises.slice(0, 4).map(e => `<li>${esc(e.name)}</li>`).join('') + (hero.exercises.length > 4 ? `<li class="more">+ ${hero.exercises.length - 4} øvelser</li>` : '') : '';
   app.innerHTML = `<section class="pad">
     <header class="hd"><h1>Uge ${w}<small>af ${data.cycle.length}</small></h1><span class="hd-r"><a class="syncmini" href="#/mere" aria-label="Synk-status">${syncChip()}</a><span class="pill ${b}">${BLOCK[b]}</span></span></header>
     <div class="weeks" aria-label="Uge ${w} af ${data.cycle.length}">${Array.from({ length: data.cycle.length }, (_, i) => `<i class="${i + 1 < w ? 'past' : i + 1 === w ? 'now' : ''} ${i + 1 === dl ? 'dl' : ''}"></i>`).join('')}</div>
+    ${stale ? `<article class="stale"><b>${esc(passById(a.passId)?.name || 'Pas')} fra ${fmtDate(a.date)} er ikke afsluttet</b><span>${a.entries.reduce((n, e) => n + e.sets.length, 0)} sæt logget. Hvad vil du gøre?</span>
+      <div class="stale-a"><a class="btn small" href="#/pas">Fortsæt</a><button class="btn small primary" data-act="finish">Afslut og gem</button><button class="btn small danger" data-act="cancel">Slet</button></div></article>` : ''}
     ${prevDone ? `<article class="weekdone"><b>Uge ${L.weekInCycle(aw - 1, data.cycle.length)} er færdig</b><span>Nu er det uge ${w}. Alle pas er klar igen.</span></article>` : ''}
     ${allDone ? `<article class="hero ok"><span class="lab">Denne uge</span><h2>Alle pas er færdige</h2><p class="okp">${passes.length} af ${passes.length} gennemført. Godt arbejde.</p></article>` : `
     <article class="hero">
@@ -164,14 +189,16 @@ function home() {
     </article>`}
     <h3 class="h3">${allDone ? 'Vælg et pas til ekstra træning' : 'Vælg selv et andet pas'}<span class="cnt">${passes.length - undone.length} af ${passes.length} færdige</span></h3>
     <div class="rows">
-      ${rowsOf.map(p => { const d = doneIn(p.id); return `<button class="rw ${d ? 'ok' : ''}" data-act="start" data-pass="${p.id}"><span class="ltr">${esc(p.id)}</span><span class="rw-main"><b>${esc(p.name)}</b><small>${d ? `Gennemført ${fmtDate(d.date)}` : `${p.exercises.length} øvelser`}</small></span>${d ? `<span class="okmark">${icon('check')}</span>` : icon('chev')}</button>`; }).join('')}
+      ${rowsOf.map(p => { const d = doneIn(p.id); return `<button class="rw ${d ? 'ok' : ''}" data-act="start" data-pass="${p.id}"><span class="ltr">${esc(p.id)}</span><span class="rw-main"><b>${esc(p.name)}</b><small>${d ? `Gennemført ${fmtDate(d.date)}` : `${p.exercises.length} øvelser${lastDone(p.id) ? ` · sidst ${fmtDate(lastDone(p.id))}` : ''}`}</small></span>${d ? `<span class="okmark">${icon('check')}</span>` : icon('chev')}</button>`; }).join('')}
       <a class="rw" href="#/aktivitet"><span class="ltr act">${icon('pulse')}</span><span class="rw-main"><b>${lastAct ? esc(lastAct.type) : 'Registrér aktivitet'}</b><small>${lastAct ? fmtDate(lastAct.date) + (lastAct.minutes ? `, ${lastAct.minutes} min` : '') : 'Løb, fodbold, gåtur'}</small></span>${icon('chev')}</a>
     </div>
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
+const APP_VERSION = 'v23';
+const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
-  const url = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
+  const url = TOKEN_URL;
   app.innerHTML = `<section class="pad"><h1 class="display">Forbind din træning</h1>
     <p class="lead">Dit program og dine logs ligger privat på din GitHub. Det skal kun gøres én gang.</p>
     <ol class="steps">
@@ -213,7 +240,7 @@ const fmtDateTime = (iso) => new Date(iso).toLocaleString('da-DK', { day: 'numer
 acts.sync = async () => {
   await runSync();
   toast(syncStatus.state === 'ok' ? 'Gemt og bekræftet i skyen' : chipText(), syncStatus.state !== 'ok');
-  if (!location.hash.startsWith('#/pas')) render();
+  if (!location.hash.startsWith('#/pas') && !busy()) render();
 };
 // Tryk på et pas = start det med det samme. Er et andet pas i gang, kan det kasseres (forkert valg).
 acts.start = ({ pass }) => {
@@ -256,12 +283,12 @@ function warmup() {
   </section>`;
 }
 acts.wu = ({ i }) => { const s = active(); s.warmupDone[i] = !s.warmupDone[i]; upsert('sessions', s); render(); };
-acts.toggleWake = () => { cfg.wake = !cfg.wake; saveCfg(); if (!cfg.wake) unwake(); render(); };
+acts.toggleWake = () => { cfg.wake = cfg.wake === false; saveCfg(); if (!cfg.wake) unwake(); render(); };
 acts.wuStart = () => go('#/pas');
 acts.wuSkip = () => { const s = active(); if (!s.warmupDone.some(Boolean)) { s.warmupSkipped = true; upsert('sessions', s); } go('#/pas'); };
 
 // ---------------- Session (én øvelse ad gangen) ----------------
-let pzKeepOpen = false;
+let pzKeepOpen = false, focusNext = true;
 const ytId = (u) => String(u || '').match(/(?:youtu\.be\/|[?&]v=|embed\/|shorts\/)([\w-]{11})/)?.[1] || null;
 function videoCard(url, inner) {
   if (!url) return '';
@@ -360,11 +387,20 @@ function session() {
 
   <section class="ex">
     <h1 class="ex-name">${code(entry) ? `<span class="code">${esc(code(entry))}</span>` : ''}${esc(entry.name)}</h1>
-    <div class="vars">${['std', 'hyp', 'deload'].map(k => ex.variants?.[k]?.text ? `<div class="v var ${(s.block === k) ? 'on' : ''}"><b>${{ std: 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}${partner >= 0 ? `<div class="v"><b>Runde</b><span>${Math.min(entry.sets.length + 1, tgt.sets || 3)} af ${tgt.sets || 3}, ${esc(label(entry))} og ${esc(label(s.entries[partner]))} på skift</span></div>` : ''}<div class="v"><b>Pause</b><span>${pair && pair.first === ex && partner >= 0 ? 'ingen, videre til ' + esc(code(s.entries[partner]) || 'partner') : ex.restSec ? fmtRest(ex.restSec) : 'ingen'}</span></div></div>
+    <div class="vars">${['std', 'hyp', 'deload'].map(k => ex.variants?.[k]?.text ? `<div class="v var ${(s.block === k) ? 'on' : ''}"><b>${{ std: 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}${pair && pair.first === ex && partner >= 0
+      ? `<div class="v"><b>Pause</b><span>Direkte videre til ${esc(code(s.entries[partner]) || s.entries[partner].name)}</span></div>`
+      : (() => { const k = pair && partner >= 0 ? pair.first.id : ex.id, std = ex.restSec || 0, today = s.restToday?.[k];
+          return `<button type="button" class="v vbtn" data-act="openRest" aria-label="Ændr pause"><b>Pause${today != null && today !== std ? ' i dag' : ''}</b><span>${today != null ? fmtRest(today) : std ? fmtRest(std) : 'ingen'}${today != null && today !== std ? ` <small>(standard ${fmtRest(std)})</small>` : ''}</span></button>`; })()}</div>
+    <dialog class="sheet" id="restpick"><div class="sheet-in">
+      <h2>Pause for ${esc(label(entry))}</h2>
+      <p class="cuetext">Standard ${ex.restSec ? fmtRest(ex.restSec) : 'ingen'}${ex.restWhy ? `. ${esc(ex.restWhy)}` : ''}</p>
+      <div class="restgrid">${[60, 90, 120, 150, 180, 240, 300].map(v => `<button type="button" class="chip ${v === (s.restToday?.[pair && partner >= 0 ? pair.first.id : ex.id] ?? ex.restSec) ? 'on' : ''}" data-act="setRest" data-v="${v}">${fmtRest(v)}${v === ex.restSec ? ' ★' : ''}</button>`).join('')}</div>
+      <p class="muted small">Gælder kun resten af dette pas. ★ er den anbefalede standard fra dine kilder.</p>
+      <div class="sheet-actions">${s.restToday?.[pair && partner >= 0 ? pair.first.id : ex.id] != null ? '<button type="button" class="btn" data-act="setRest" data-v="std">Tilbage til standard</button>' : ''}<button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div>
+    </div></dialog>
     ${entry.swappedFrom ? `<p class="note-line amber">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `: ${esc(entry.swapNote)}` : ''}</p>` : ''}
     ${target && !goalAi && target.text ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
-    ${partner >= 0 ? `<div class="ssw" role="group" aria-label="Superset, på skift">${[entry, s.entries[partner]].sort((x, y) => s.entries.indexOf(x) - s.entries.indexOf(y)).map(e => { const k = s.entries.indexOf(e), cur = k === idx, tot = Math.max(L.parseTarget(((exById(e.exerciseId)?.variants || {})[s.block] || (exById(e.exerciseId)?.variants || {}).std || {}).text || '').sets || 3, e.sets.length); return `<button class="${cur ? 'on' : ''}" data-act="jump" data-i="${k}" aria-pressed="${cur}"><b>${esc(code(e))}</b><span>${esc(e.name)}</span><small>${e.sets.length} af ${tot} sæt</small></button>`; }).join('')}</div>
-    <p class="sshint">På skift uden pause imellem. Skriv <b>50 // 60</b> og <b>10 // 12</b> for at logge begge på én gang. <button type="button" class="slash" data-act="slash">Indsæt //</button></p>` : ''}
+    ${partner >= 0 ? `<div class="ssw" role="group" aria-label="Superset, på skift">${[entry, s.entries[partner]].sort((x, y) => s.entries.indexOf(x) - s.entries.indexOf(y)).map(e => { const k = s.entries.indexOf(e), cur = k === idx, tot = Math.max(L.parseTarget(((exById(e.exerciseId)?.variants || {})[s.block] || (exById(e.exerciseId)?.variants || {}).std || {}).text || '').sets || 3, e.sets.length); return `<button class="${cur ? 'on' : ''}" data-act="jump" data-i="${k}" aria-pressed="${cur}"><b>${esc(code(e))}</b><span>${esc(e.name)}</span><small>${e.sets.length} af ${tot} sæt</small></button>`; }).join('')}</div>` : ''}
     ${goalSets.length ? `<div class="goal ${goalAi ? 'ai' : ''}">
       <b class="goal-h">${goalAi ? `Din træner, uge ${target.week ?? L.weekInCycle(absWeek(), data.cycle.length)} (kg × reps)` : 'Mål i dag (kg × reps)'}</b>
       <ol class="goal-l">${goalSets.map((x, i) => `<li><span>Sæt ${i + 1}</span><b>${x.kg ? kgTxt(x.kg) + '×' : ''}${x.reps}</b></li>`).join('')}</ol>
@@ -407,24 +443,25 @@ function session() {
       </div>
     </details>` : ''}
 
-    ${(ex.steps || ex.focus || ex.notes) ? `<details class="gd"><summary><span class="pz-main"><b>Sådan gør du</b><span>Trin og fokus</span></span><span class="pz-open">${icon('chevd')}</span></summary>
-      <div class="pz-body">${ex.steps ? `<p>${esc(ex.steps)}</p>` : ''}${ex.focus ? `<h4>Fokus</h4><p>${esc(ex.focus)}</p>` : ''}${ex.notes ? `<h4>Noter</h4><p>${esc(ex.notes)}</p>` : ''}</div></details>` : ''}
-    ${ex.why ? `<details class="gd why"><summary><span class="pz-main"><b>Hvorfor jeg laver den her</b><span>Videnskaben bag</span></span><span class="pz-open">${icon('chevd')}</span></summary>
-      <div class="pz-body"><p>${esc(ex.why)}</p></div></details>` : ''}
-    ${videoCard(ex.video, false)}
+    ${(ex.steps || ex.focus || ex.notes || ex.video) ? `<details class="gd how"><summary><span class="pz-ic">${icon('steps')}</span><span class="pz-main"><b>Sådan gør du</b><span>Teknik${ex.video ? ' og video' : ''}</span></span><span class="pz-open">${icon('chevd')}</span></summary>
+      <div class="pz-body">${ex.steps ? ulOf(ex.steps) : ''}${ex.focus ? `<h4>${icon('target')} Fokus</h4>${ulOf(ex.focus)}` : ''}${ex.notes ? `<h4>Noter</h4><p>${esc(ex.notes)}</p>` : ''}${videoCard(ex.video, true)}</div></details>` : ''}
+    ${(ex.whyEx || ex.why) ? `<details class="gd why"><summary><span class="pz-ic">${icon('spark')}</span><span class="pz-main"><b>Hvorfor den er i dit program</b><span>${ex.whyEx ? 'Øvelsen, sæt og reps, kilde' : 'Videnskaben bag'}</span></span><span class="pz-open">${icon('chevd')}</span></summary>
+      <div class="pz-body">${ex.whyEx
+        ? `<h4>${icon('target')} Hvorfor netop denne øvelse</h4><p>${esc(ex.whyEx)}</p>${ex.whyDose ? `<h4>${icon('reps')} Hvorfor ${esc(ex.variants?.std?.text || 'dette antal')}</h4><p>${esc(ex.whyDose)}</p>` : ''}${ex.restWhy ? `<h4>Hvorfor ${fmtRest(ex.restSec)} pause</h4><p>${esc(ex.restWhy)}</p>` : ''}${ex.src ? `<p class="src">${icon('book')} ${esc(ex.src)}</p>` : ''}`
+        : `<p>${esc(ex.why)}</p>`}</div></details>` : ''}
 
     <dialog class="sheet" id="more">
       <form method="dialog" class="sheet-in">
         <h2>${esc(entry.name)}</h2>
         
         <label class="field">Note til i dag<textarea id="exnote" rows="2" placeholder="Fx tungt i dag, ondt i skulderen">${esc(entry.note)}</textarea></label>
-        <label class="field">Lavede en anden øvelse<input id="swapname" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Fx DB Bench Press"></label>
+        <label class="field">Lavede en anden øvelse<input id="swapname" autocorrect="off" spellcheck="false" autocapitalize="words" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Fx DB Bench Press"></label>
         <label class="field">Hvorfor<input id="swapwhy" value="${esc(entry.swapNote)}" placeholder="Valgfrit"></label>
         <div class="sheet-actions">
-          <button type="button" class="btn" data-act="openSsFrom">${icon('link')} ${partner >= 0 ? 'Ret superset' : 'Lav superset'}</button>
           <button class="btn primary" data-act="saveMore" value="save">Gem</button>
-          ${entry.swappedFrom ? '<button class="btn" data-act="undoSwap" value="undo">Fortryd udskiftning</button>' : ''}
           <button class="btn" data-act="skipEx" value="skip">${entry.skipped ? 'Fortryd spring over' : 'Spring øvelsen over'}</button>
+          ${entry.swappedFrom ? '<button class="btn" data-act="undoSwap" value="undo">Fortryd udskiftning</button>' : ''}
+          <button type="button" class="btn" data-act="openSsFrom">${icon('link')} ${partner >= 0 ? 'Ret superset' : 'Lav superset'}</button>
           ${ex.id ? `<a class="btn" href="#/program/${p.id}/${ex.id}">Ret øvelsen i programmet</a>` : ''}
           ${p.warmup?.length ? '<a class="btn" href="#/opvarmning">Vis opvarmning</a>' : ''}
           <button class="btn ghost" value="close">Luk</button>
@@ -435,7 +472,7 @@ function session() {
 
   ${resting ? `<div class="restbar">
     <button class="btn ghost rb15" data-act="rest15" data-d="-15" aria-label="15 sekunder mindre">−15</button>
-    <div class="rb-clock"><small>Pause</small><b id="clock">${clockText()}</b></div>
+    <button type="button" class="rb-clock" data-act="openRest" aria-label="Ændr pausens længde"><small>Pause · tryk for at ændre</small><b id="clock">${clockText()}</b></button>
     <button class="btn ghost rb15" data-act="rest15" data-d="15" aria-label="15 sekunder mere">+15</button>
     ${pz ? `<button class="btn tonal" data-act="pz" data-v="1">Udført</button>` : ''}
     <button class="btn ghost" data-act="endrest">Spring over</button>
@@ -460,22 +497,17 @@ function session() {
   };
   app.querySelectorAll('input[data-row]').forEach(inp => {
     const i = +inp.dataset.row;
-    inp.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => commit(i), 1600); });
+    inp.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => { const kgI = rowIn(i, 'kg'), rpI = rowIn(i, 'reps'); if (kgI && rpI && i >= entry.sets.length) { entry.draft[i] = { kg: kgI.value, reps: rpI.value }; save(); } }, 600); });
     inp.addEventListener('change', () => { clearTimeout(tm); commit(i); });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
   });
-  let lastInp = null;
-  app.querySelectorAll('input[data-row]').forEach(inp => {
-    inp.addEventListener('focus', () => { lastInp = inp; });
-    inp.addEventListener('input', () => { const dual = inp.value.includes('/'); inp.style.width = dual ? Math.max(inp.value.length + 1, 5) + 'ch' : ''; inp.closest('.nums')?.classList.toggle('dual', app.querySelector(`input[data-row="${inp.dataset.row}"][data-f="kg"]`).value.includes('/') || app.querySelector(`input[data-row="${inp.dataset.row}"][data-f="reps"]`).value.includes('/')); });
-  });
-  const sl = app.querySelector('.slash');
-  if (sl) { sl.addEventListener('pointerdown', (e) => e.preventDefault()); acts.slash = () => { const t = lastInp && app.contains(lastInp) ? lastInp : app.querySelector('.sr.nx input.kg'); if (!t) return; const p = t.selectionStart ?? t.value.length; t.value = t.value.slice(0, p) + ' // ' + t.value.slice(p); t.focus(); t.dispatchEvent(new Event('input')); }; }
   if (resting) startTick();
   const nm = app.querySelector('.ex-name');
   if (nm) { let x0 = 0, y0 = 0; nm.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
     nm.addEventListener('touchend', (e) => { const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; if (Math.abs(dx) > 60 && Math.abs(dy) < 40) acts.move({ d: dx < 0 ? 1 : -1 }); }, { passive: true }); }
-  if (entry.sets.length) requestAnimationFrame(() => app.querySelector('.sr.nx')?.scrollIntoView({ block: 'center', behavior: 'auto' }));
+  // Rul kun til næste sæt efter et logget sæt eller ved åbning af øvelsen, ikke ved plus/tilføj sæt.
+  if (focusNext && entry.sets.length) requestAnimationFrame(() => app.querySelector('.sr.nx')?.scrollIntoView({ block: 'center', behavior: 'auto' }));
+  focusNext = false;
 }
 const shortName = (n) => (n.length > 22 ? n.slice(0, 20) + '…' : n);
 const fmtRest = (sec) => (sec >= 60 ? `${Math.floor(sec / 60)}${sec % 60 ? `:${String(sec % 60).padStart(2, '0')}` : ''} min` : `${sec} sek`);
@@ -487,34 +519,26 @@ function clockText() {
 function startTick() {
   tick = setInterval(() => {
     if (document.hidden) return;
-    if (!rest || rest.until <= Date.now()) { clearInterval(tick); rest = null; localStorage.removeItem('traening.rest'); navigator.vibrate?.(300); beep(); render(); return; }
+    if (!rest || rest.until <= Date.now()) { clearInterval(tick); rest = null; localStorage.removeItem('traening.rest'); navigator.vibrate?.(300); beep(); if (busy()) { document.querySelector('.restbar')?.remove(); toast('Pausen er slut'); } else render(); return; }
     const c = $('#clock'); if (c) c.textContent = clockText();
   }, 1000);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && location.hash.startsWith('#/pas') && rest) render(); });
+// Tilbage i appen under et pas: tænd skærmlåsen igen, og sig til, hvis pausen udløb mens appen var skjult.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !location.hash.startsWith('#/pas')) return;
+  wake();
+  if (rest && rest.until <= Date.now()) { rest = null; localStorage.removeItem('traening.rest'); beep(); toast('Pausen er slut'); if (!busy()) render(); }
+  else if (rest && !busy()) render();
+});
 
 const num = (v) => parseFloat(String(v ?? '').replace(',', '.'));
-// Dobbelt-logning i superset: kg "50 // 60" og/eller reps "10 // 12" = første og anden øvelse i samme runde.
-function doneDual(s, entry, kgs, reps, manual) {
-  const ex = exById(entry.exerciseId), pr = ex ? pairOf(passById(s.passId), ex) : null;
-  if (!pr) { if (manual) toast('"//" bruges i et superset. Lav først et superset.', true); return; }
-  const a = s.entries.findIndex(e => e.exerciseId === pr.first.id), b = s.entries.findIndex(e => e.exerciseId === pr.second.id);
-  const rA = parseInt(reps[0], 10), rB = parseInt(reps[1], 10);
-  if (a < 0 || b < 0 || !(rA > 0 && rB > 0) || kgs.some(x => String(x).trim() === '')) { if (manual) toast('Skriv begge værdier, fx 50 // 60 og 10 // 12', true); return; }
-  [[a, kgs[0], rA], [b, kgs[1], rB]].forEach(([k, kg, r]) => { const e = s.entries[k]; e.sets.push({ kg: num(kg) || 0, reps: r }); delete e.draft?.[e.sets.length - 1]; delete e.draft?.[e.sets.length]; e.skipped = undefined; });
-  const secs = pr.second.restSec || pr.first.restSec || 0;
-  if (secs) { rest = { until: Date.now() + secs * 1000, exId: pr.first.id, setIdx: s.entries[a].sets.length - 1 }; localStorage.setItem('traening.rest', JSON.stringify(rest)); }
-  s.cursor = a; upsert('sessions', s); toast('Begge sæt gemt'); render();
-}
-acts.done = ({ i }, el) => {
+acts.done = ({ i }) => {
   const s = active(), entry = s.entries[s.cursor || 0];
   const val = (f) => { const el = app.querySelector(`input[data-row="${i}"][data-f="${f}"]`); return el.value.trim() !== '' ? el.value : el.placeholder; };
-  const dk = L.splitDual(val('kg')), dr = L.splitDual(val('reps'));
-  if (dk || dr) return doneDual(s, entry, dk || [val('kg'), val('kg')], dr || [val('reps'), val('reps')], !!el);
   const kg = num(val('kg')) || 0;
   const reps = parseInt(val('reps'), 10);
   if (!reps) return toast('Skriv antal reps', true);
-  entry.sets.push({ kg, reps }); delete entry.draft?.[i]; entry.skipped = undefined;
+  entry.sets.push({ kg, reps }); delete entry.draft?.[i]; entry.skipped = undefined; focusNext = true;
   upsert('sessions', s);
   const ex = exById(entry.exerciseId);
   const pr = ex ? pairOf(passById(s.passId), ex) : null;
@@ -522,10 +546,11 @@ acts.done = ({ i }, el) => {
   const j = oEx ? s.entries.findIndex(e => e.exerciseId === oEx.id) : -1;
   const live = j >= 0 && !s.entries[j].skipped;
   if (live && pr.first === ex) { s.cursor = j; upsert('sessions', s); toast(`Superset: nu ${s.entries[j].name}`); return render(); }
-  const secs = ex?.restSec || (live ? pr.first.restSec : 0);
+  const restOn = live ? pr.first.id : entry.exerciseId;
+  // Pause: dagens valg (sat via uret) vinder over programmets evidensbaserede standard.
+  const secs = s.restToday?.[restOn] ?? (ex?.restSec || (live ? pr.first.restSec : 0));
   if (secs) {
-    const restOn = live ? pr.first.id : entry.exerciseId;
-    rest = { until: Date.now() + secs * 1000, exId: restOn, setIdx: entry.sets.length - 1 }; localStorage.setItem('traening.rest', JSON.stringify(rest));
+    rest = { start: Date.now(), until: Date.now() + secs * 1000, exId: restOn, setIdx: entry.sets.length - 1 }; localStorage.setItem('traening.rest', JSON.stringify(rest));
     if (live) { s.cursor = j; upsert('sessions', s); }
   } else if (live) { s.cursor = j; upsert('sessions', s); }
   render();
@@ -567,6 +592,18 @@ acts.pz = ({ v }) => {
   upsert('sessions', s); toast('Pauseøvelse udført');
   rest = null; localStorage.removeItem('traening.rest'); render();
 };
+// Pause-uret: vælg længde for resten af passet (programmets standard røres ikke).
+acts.openRest = () => $('#restpick')?.showModal();
+acts.setRest = ({ v }) => {
+  const s = active(), entry = s.entries[s.cursor || 0], ex = exById(entry.exerciseId), q = passById(s.passId);
+  const pr = ex ? pairOf(q, ex) : null, hasPartner = pr && s.entries.some(e => e.exerciseId === (pr.first === ex ? pr.second.id : pr.first.id));
+  const key = hasPartner ? pr.first.id : entry.exerciseId;
+  s.restToday ||= {};
+  if (v === 'std') delete s.restToday[key]; else s.restToday[key] = +v;
+  const secs = s.restToday[key] ?? (hasPartner ? pr.second.restSec : ex?.restSec) ?? 0;
+  if (rest && rest.exId === key) { rest.until = (rest.start || Date.now()) + secs * 1000; localStorage.setItem('traening.rest', JSON.stringify(rest)); }
+  upsert('sessions', s); acts.closeSheets(); toast(v === 'std' ? 'Standardpause igen' : `Pause ${fmtRest(+v)} resten af passet`); render();
+};
 acts.endrest = () => { rest = null; localStorage.removeItem('traening.rest'); render(); };
 acts.openMore = () => $('#more').showModal();
 acts.openLeave = () => $('#leave').showModal();
@@ -597,8 +634,8 @@ acts.saveMore = () => {
   if (e.swappedFrom) e.swapNote = $('#swapwhy').value.trim();
   upsert('sessions', s); $('#more').close(); toast('Gemt'); render();
 };
-acts.move = ({ d }) => { const s = active(); s.cursor = Math.max(0, Math.min(s.entries.length - 1, (s.cursor || 0) + +d)); upsert('sessions', s); acts.endrest(); };
-acts.jump = ({ i }) => { const s = active(); s.cursor = +i; upsert('sessions', s); acts.endrest(); };
+acts.move = ({ d }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); s.cursor = Math.max(0, Math.min(s.entries.length - 1, (s.cursor || 0) + +d)); upsert('sessions', s); acts.endrest(); };
+acts.jump = ({ i }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); s.cursor = +i; upsert('sessions', s); acts.endrest(); };
 acts.skipEx = () => { const s = active(), e = s.entries[s.cursor || 0]; e.skipped = e.skipped ? undefined : true; upsert('sessions', s); render(); };
 // Udskift: lille felt i passet. Gælder kun i dag; fast ændring sker under Program.
 let swapOpen = false;
@@ -642,28 +679,48 @@ function spark(vals) {
   const W = 64, H = 24, lo = Math.min(...vals), hi = Math.max(...vals), x = (i) => 2 + (i * (W - 4)) / (vals.length - 1), y = (v) => H - 3 - ((v - lo) / (hi - lo || 1)) * (H - 6);
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(vals.length - 1).toFixed(1)}" cy="${y(vals[vals.length - 1]).toFixed(1)}" r="2.6"/></svg>`;
 }
+// Historik: overblik øverst, derefter "Øvelser" (pr. pas, sammenklappelig) eller "Pas" (hver træning foldet ud).
+let hTab = 'ex';
+acts.hTab = ({ t }) => { hTab = t; render(); };
+const durOf = (s) => (s.startedAt && s.finishedAt ? Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) : null);
+const setPills = (sets, max = 99) => sets.slice(0, max).map(x => `<span>${x.kg ? kgTxt(x.kg) + '×' : ''}${x.reps}</span>`).join('') + (sets.length > max ? `<span class="more">+${sets.length - max}</span>` : '');
 function history(exId) {
   if (exId) return historyDetail(exId);
-  const wk = absWeek(), doneWk = data.sessions.filter(s => s.status === 'done' && !s.deleted && s.weekNo === wk);
+  const done = data.sessions.filter(s => s.status === 'done' && !s.deleted);
+  const wk = absWeek(), doneWk = done.filter(s => s.weekNo === wk && !s.imported);
   const setsWk = doneWk.reduce((n, s) => n + s.entries.reduce((m, e) => m + e.sets.length, 0), 0);
+  const volWk = Math.round(doneWk.reduce((n, s) => n + s.entries.reduce((m, e) => m + volOf(e.sets), 0), 0));
   const mon = new Date(L.today() + 'T00:00:00'); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
   const actWk = data.activities.filter(x => !x.deleted && x.date >= mon.toLocaleDateString('sv-SE')).length;
+  const nP = data.program.passes.length || 4;
+  const weeks = Array.from({ length: 8 }, (_, i) => wk - 7 + i).filter(w => w >= 1).map(w => ({ w, n: done.filter(s => s.weekNo === w && !s.imported).length }));
+  const strip = `<div class="hweeks" aria-label="Gennemførte pas de seneste uger">${weeks.map(({ w, n }) => `<div class="${w === wk ? 'now' : ''}"><i style="height:${Math.min(100, Math.round(n / nP * 100))}%"></i><small>U${L.weekInCycle(w, data.cycle.length)}</small></div>`).join('')}</div>`;
+  const exTab = data.program.passes.map(p => {
+    const cards = p.exercises.map(e => {
+      const ser = seriesFor(e.id), vals = ser.map(q => METRICS.kg[2](q)).filter(v => v > 0), last = ser[ser.length - 1];
+      const d = vals.length > 1 ? vals[vals.length - 1] - vals[vals.length - 2] : 0, best = vals.length ? Math.max(...vals) : 0;
+      const isPr = vals.length > 1 && vals[vals.length - 1] === best;
+      return `<a class="hx" data-n="${esc(e.name.toLowerCase())}" href="#/historik/${e.id}">
+        <div class="hx-top"><b>${esc(e.name)}</b>${isPr ? '<span class="pill pr">PR</span>' : vals.length > 1 && d ? `<span class="pill ${d > 0 ? 'up' : 'dn'}">${d > 0 ? '▲ +' : '▼ '}${kgTxt(d)} kg</span>` : ''}</div>
+        <div class="hx-body"><div>${last ? `<div class="setpills">${setPills(last.sets, 5)}</div><small class="muted">${last.s.date ? 'Sidst ' + fmtDate(last.s.date) : 'Importeret'}${best ? ` · bedste ${kgTxt(best)} kg` : ''} · ${ser.length} ${ser.length === 1 ? 'gang' : 'gange'}</small>` : '<small class="muted">Ikke logget endnu</small>'}</div>${spark(vals.slice(-8))}</div></a>`;
+    }).join('');
+    const logged = p.exercises.filter(e => seriesFor(e.id).length).length;
+    return `<details class="hpass" open><summary><span class="ltr">${esc(p.id)}</span><span class="hp-main"><b>${esc(p.name)}</b><small>${logged} af ${p.exercises.length} øvelser har historik</small></span><span class="pz-open">${icon('chevd')}</span></summary><div class="hxs">${cards}</div></details>`;
+  }).join('');
+  const list = done.slice().sort((a, b) => L.sortKey(b) - L.sortKey(a));
+  const passTab = list.map(s => {
+    const p = passById(s.passId), n = s.entries.reduce((m, e) => m + e.sets.length, 0), vol = Math.round(s.entries.reduce((m, e) => m + volOf(e.sets), 0)), mins = durOf(s);
+    const rows = s.entries.filter(e => e.sets.length || e.skipped || e.note).map(e => `<div class="hs-ex"><b>${esc(e.name)}${e.swappedFrom ? ` <small class="muted">(i stedet for ${esc(e.swappedFrom)})</small>` : ''}</b>${e.skipped ? '<small class="muted">Sprunget over</small>' : `<div class="setpills">${setPills(e.sets)}</div>`}${e.note ? `<small>${esc(e.note)}</small>` : ''}</div>`).join('');
+    return `<details class="hsess"><summary><span class="ltr">${esc(s.passId)}</span><span class="hp-main"><b>${esc(p?.name || 'Pas ' + s.passId)}</b><small>${s.date ? fmtDate(s.date) : `Importeret · uge ${s.week}`}${s.block === 'deload' ? ' · deload' : ''}</small></span><span class="hs-meta">${n} sæt${mins ? `<br>${mins} min` : ''}</span></summary>
+      <div class="hs-body"><div class="hs-stats"><span><b>${vol}</b> kg løftet</span>${mins ? `<span><b>${mins}</b> min</span>` : ''}<span><b>${s.entries.filter(e => e.sets.length).length}</b> øvelser</span></div>${rows || '<p class="muted">Ingen sæt logget.</p>'}${s.note ? `<p class="anote">${esc(s.note)}</p>` : ''}</div></details>`;
+  }).join('') || '<p class="muted">Ingen færdige pas endnu.</p>';
   app.innerHTML = `<section class="pad hpage"><h1 class="display">Historik</h1>
-    <input id="hq" class="search" type="search" placeholder="Søg øvelse" aria-label="Søg øvelse" autocomplete="off">
-    <div class="hsum"><div><b>${doneWk.length}</b><small>pas denne uge</small></div><div><b>${setsWk}</b><small>sæt logget</small></div><div><b>${actWk}</b><small>aktiviteter</small></div></div>
-    ${data.program.passes.map(p => `<h2 class="h2">${esc(p.name)}</h2><div class="hcards">
-      ${p.exercises.map(e => { const ser = seriesFor(e.id), vals = ser.map(q => METRICS.kg[2](q)).filter(v => v > 0), last = ser[ser.length - 1];
-        const d = vals.length > 1 ? vals[vals.length - 1] - vals[vals.length - 2] : 0, best = vals.length ? Math.max(...vals) : 0;
-        return `<a class="hcard" data-n="${esc(e.name.toLowerCase())}" href="#/historik/${e.id}"><div class="hc-top"><b>${esc(e.name)}</b>${vals.length > 1 && vals[vals.length - 1] === best ? '<span class="pill pr">PR</span>' : ''}${vals.length > 1 && d ? `<span class="pill ${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${d > 0 ? '+' : ''}${kgTxt(d)}</span>` : ''}</div>
-          <div class="hc-body"><div class="hc-txt"><span>${last ? esc(L.fmtSets(last.sets) || '–') : '<i class="muted">Ingen data endnu</i>'}</span>${best ? `<small>Bedste ${kgTxt(best)} · ${ser.length} logninger</small>` : ''}</div>${spark(vals.slice(-8))}</div></a>`; }).join('')}
-    </div>`).join('')}
-    ${pastSessions()}
+    <div class="hsum four"><div><b>${doneWk.length}<small>/${nP}</small></b><small>pas denne uge</small></div><div><b>${setsWk}</b><small>sæt</small></div><div><b>${volWk >= 1000 ? (volWk / 1000).toFixed(1).replace('.', ',') + ' t' : volWk + ' kg'}</b><small>løftet</small></div><div><b>${actWk}</b><small>aktiviteter</small></div></div>
+    ${strip}
+    <div class="seg" role="group" aria-label="Visning"><button class="${hTab === 'ex' ? 'on' : ''}" data-act="hTab" data-t="ex">Øvelser</button><button class="${hTab === 'pas' ? 'on' : ''}" data-act="hTab" data-t="pas">Pas</button></div>
+    ${hTab === 'ex' ? `<input id="hq" class="search" type="search" placeholder="Søg øvelse" aria-label="Søg øvelse" autocomplete="off">${exTab}` : passTab}
   </section>`;
-  $('#hq').addEventListener('input', (e) => { const q = e.target.value.trim().toLowerCase(); app.querySelectorAll('.hcard[data-n]').forEach(c => { c.hidden = !!q && !c.dataset.n.includes(q); }); });
-}
-function pastSessions() {
-  const list = data.sessions.filter(s => s.status === 'done' && !s.deleted).sort((a, b) => L.sortKey(b) - L.sortKey(a)).slice(0, 12);
-  return `<h2 class="h2">Seneste pas</h2><div class="hcards">${list.map(s => { const n = s.entries.reduce((m, e) => m + e.sets.length, 0); return `<div class="hcard slim"><div class="hc-top"><b>Pas ${esc(s.passId)}</b><span class="muted">${s.date ? fmtDate(s.date) : 'importeret'}</span></div><small class="muted">Uge ${s.week}${s.block === 'deload' ? ', deload' : ''} · ${s.entries.filter(e => e.sets.length).length} øvelser · ${n} sæt</small></div>`; }).join('') || '<p class="muted">Ingen færdige pas endnu.</p>'}</div>`;
+  $('#hq')?.addEventListener('input', (e) => { const q = e.target.value.trim().toLowerCase(); app.querySelectorAll('.hx[data-n]').forEach(c => { c.hidden = !!q && !c.dataset.n.includes(q); }); app.querySelectorAll('details.hpass').forEach(d => { d.hidden = !!q && !d.querySelector('.hx:not([hidden])'); if (q) d.open = true; }); });
 }
 acts.hMetric = ({ m }) => { hMetric = m; hSel = null; render(); };
 acts.hRange = ({ r }) => { hRange = r; hSel = null; render(); };
@@ -970,9 +1027,10 @@ function exerciseEditor(passId, exId) {
       <label>Standard (sæt × reps)<input name="std" value="${esc(e.variants.std.text)}"></label>
       <label>Hypertrofi-blok<input name="hyp" value="${esc(e.variants.hyp?.text)}"></label>
       <label>Deload<input name="deload" value="${esc(e.variants.deload?.text)}"></label>
-      <label>Pause mellem sæt, sekunder <small>0 = superset</small><input name="restSec" inputmode="numeric" value="${e.restSec}"></label>
+      <label>Pause mellem sæt <small>0 = direkte videre (superset)</small><select name="restSec">${[...new Set([0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, +e.restSec || 0])].sort((a, b) => a - b).map(v => `<option value="${v}" ${v === (+e.restSec || 0) ? 'selected' : ''}>${v ? fmtRest(v) : 'Ingen (superset)'}</option>`).join('')}</select></label>
+      <label>Hvorfor denne pause <small>vises i pausevælgeren</small><textarea name="restWhy" rows="2">${esc(e.restWhy)}</textarea></label>
       <label>Superset med <small>springer til partneren efter hvert sæt</small><select name="ssWith"><option value="">Ingen</option>${(passById(passId)?.exercises || []).filter(x => x.id !== e.id).map(x => `<option value="${esc(x.id)}" ${e.ssWith === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-      <fieldset><legend>Øvelse i pausen</legend>
+      <details class="edsec"><summary>Pauseøvelse (mobilitet/skulder)</summary><fieldset>
         <label>Vælg blandt mine pauseøvelser<select id="pzpick"><option value="">Skriv selv nedenfor</option>${[...pauseBankMap()].map(([n]) => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></label>
         <label>Navn<input name="pzname" value="${esc(pz.name)}"></label>
         <label>Dosis<input name="pzdose" value="${esc(pz.dose)}"></label>
@@ -980,13 +1038,18 @@ function exerciseEditor(passId, exId) {
         <label>Udførelse (trin)<textarea name="pzsteps" rows="2">${esc(pz.steps)}</textarea></label>
         <label>Formål og kilde<textarea name="pzwhy" rows="2">${esc(pz.why)}</textarea></label>
         <label>Type<select name="pzkind"><option value="mobilitet">Mobilitet</option><option value="skulder" ${pz.kind === 'skulder' ? 'selected' : ''}>Skulder-genoptræning</option></select></label>
-      </fieldset>
-      <label>Sådan gør du (trin for trin)<textarea name="steps" rows="3">${esc(e.steps)}</textarea></label>
+      </fieldset></details>
+      <details class="edsec"><summary>Teknik og video</summary>
+      <label>Sådan gør du <small>én pointe pr. linje eller sætning</small><textarea name="steps" rows="3">${esc(e.steps)}</textarea></label>
       <label>Fokus<textarea name="focus" rows="2">${esc(e.focus)}</textarea></label>
-      <label>Hvorfor (videnskab)<textarea name="why" rows="3">${esc(e.why)}</textarea></label>
+      <label>Video-link<input name="video" value="${esc(e.video)}"></label></details>
+      <details class="edsec"><summary>Hvorfor den er i programmet</summary>
+      <label>Hvorfor netop denne øvelse<textarea name="whyEx" rows="3">${esc(e.whyEx)}</textarea></label>
+      <label>Hvorfor dette antal sæt × reps<textarea name="whyDose" rows="3">${esc(e.whyDose)}</textarea></label>
+      <label>Kilde<input name="src" value="${esc(e.src)}"></label>
+      <label>Gammel hvorfor-tekst <small>vises kun, hvis felterne ovenfor er tomme</small><textarea name="why" rows="2">${esc(e.why)}</textarea></label></details>
       <label>Mine faste noter <small>vises hver gang, og Claude læser dem</small><textarea name="notes" rows="3" placeholder="Fx brug maskine 2, sæde i hul 4, skulder ok under 30 kg">${esc(e.notes)}</textarea></label>
-      <label>Gruppe<input name="group" value="${esc(e.group)}"></label>
-      <label>Video-link<input name="video" value="${esc(e.video)}"></label>
+      <details class="edsec"><summary>Avanceret</summary><label>Gruppe <small>første bogstav bliver koden, fx D1 og D2</small><input name="group" value="${esc(e.group)}"></label></details>
       <button class="btn primary wide">Gem øvelse</button>
     </form>
     <button class="btn wide" data-act="copyex" data-p="${p.id}" data-e="${e.id}">Kopiér øvelsen</button>
@@ -1001,7 +1064,7 @@ function exerciseEditor(passId, exId) {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
     if (f.name.trim() !== e.name) (e.replaced ||= []).push({ from: e.name, date: L.today() });
-    Object.assign(e, { name: f.name.trim(), restSec: +f.restSec || 0, ssWith: f.ssWith || undefined, steps: f.steps.trim(), focus: f.focus.trim(), why: f.why.trim(), video: f.video.trim(), notes: f.notes.trim(), group: f.group.trim() });
+    Object.assign(e, { name: f.name.trim(), restSec: +f.restSec || 0, ssWith: f.ssWith || undefined, steps: f.steps.trim(), focus: f.focus.trim(), why: f.why.trim(), video: f.video.trim(), notes: f.notes.trim(), group: f.group.trim(), restWhy: f.restWhy.trim(), whyEx: f.whyEx.trim(), whyDose: f.whyDose.trim(), src: f.src.trim() });
     e.variants = { std: { text: f.std.trim() }, hyp: { text: f.hyp.trim() }, deload: { text: f.deload.trim() } };
     e.pause = f.pzname.trim() ? { name: f.pzname.trim(), dose: f.pzdose.trim(), link: f.pzlink.trim(), kind: f.pzkind, steps: f.pzsteps.trim(), why: f.pzwhy.trim(), when: 'mellem' } : null;
     saveProgram(); toast('Øvelse gemt'); go(`#/program/${p.id}`);
@@ -1025,18 +1088,20 @@ function settings() {
     </form>
     <h2 class="h2">Synk med GitHub</h2>
     <form id="gf" class="form">
-      <label>Token <small>fine-grained, kun dette repo</small><input name="token" type="password" autocomplete="off" value="${esc(cfg.token)}"></label>
+      <a class="btn wide" href="${TOKEN_URL}" target="_blank" rel="noopener">Opret token på GitHub</a>
+      <ol class="tsteps"><li><b>Repository access:</b> Only select repositories → <b>traening-data</b></li><li><b>Permissions → Contents:</b> Read and write</li><li>Tryk <b>Generate token</b>, kopiér, og indsæt herunder</li></ol>
+      <label>Token <small>gemmes kun på denne enhed</small><input name="token" type="password" autocomplete="off" value="${esc(cfg.token)}"></label>
       <label>Repo<input name="repo" value="${esc(cfg.owner)}/${esc(cfg.repo)}"></label>
       <button class="btn primary wide">Gem og synk</button>
     </form>
     ${syncBox()}
     <h2 class="h2">Strøm</h2>
-    <button class="btn wide tgl ${cfg.wake ? 'on' : ''}" data-act="toggleWake" aria-pressed="${!!cfg.wake}"><span>Hold skærmen tændt under pas</span><b>${cfg.wake ? 'Til' : 'Fra'}</b></button>
-    <p class="muted">Fra som standard: skærmen er det der bruger mest strøm. Til, hvis du vil se pausetimeren uden at røre telefonen.</p>
+    <button class="btn wide tgl ${cfg.wake !== false ? 'on' : ''}" data-act="toggleWake" aria-pressed="${cfg.wake !== false}"><span>Hold skærmen tændt under pas</span><b>${cfg.wake !== false ? 'Til' : 'Fra'}</b></button>
+    <p class="muted">Til som standard, så pause-uret kører og bipper, mens telefonen ligger. Slå fra for at spare strøm.</p>
     <h2 class="h2">Backup</h2>
     <div class="row"><button class="btn" data-act="export">Eksportér JSON</button>
     <label class="btn">Importér JSON<input type="file" id="imp" accept="application/json" hidden></label></div>
-    <h2 class="h2">Om appen</h2><p class="muted">Træning, version v16. Data gemmes på telefonen og i dit private GitHub-repo.</p>
+    <h2 class="h2">Om appen</h2><p class="muted">Træning, version ${APP_VERSION}. Data gemmes på denne enhed og i dit private GitHub-repo. Tokenet skal indsættes én gang pr. enhed.</p>
   </section>`;
   $('#cf').addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -1069,7 +1134,9 @@ function toast(msg, err) {
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.className = ''), err ? 4500 : 1800);
 }
 
-if ('serviceWorker' in navigator) {
+// Lokal udvikling (127.0.0.1/localhost): ingen service worker, så rettede filer vises ved genindlæsning.
+const isLocal = ['127.0.0.1', 'localhost'].includes(location.hostname);
+if ('serviceWorker' in navigator && !isLocal) {
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('./sw.js');
   navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -1079,4 +1146,9 @@ if ('serviceWorker' in navigator) {
 }
 render();
 // Hent Claudes ændringer ved opstart, men ikke midt i et pas (sparer net og strøm).
-if (cfg.token) runSync().then(() => { if (!location.hash.startsWith('#/pas')) render(); });
+if (cfg.token) runSync().then(() => { if (!location.hash.startsWith('#/pas') && !busy()) render(); });
+// iOS: vis trykfeedback (:active) og bed om varig lagring, så data ikke ryddes.
+document.addEventListener('touchstart', () => {}, { passive: true });
+navigator.storage?.persist?.().catch(() => {});
+// Tryk på baggrunden lukker en bundskuffe.
+app.addEventListener('click', (e) => { if (e.target.matches?.('dialog.sheet')) e.target.close(); });

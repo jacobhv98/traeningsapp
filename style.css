@@ -470,9 +470,6 @@ body[data-view="pas"] { padding-bottom: calc(var(--tabh) + 92px); }
 .ssw button { text-align: left; padding: 10px 12px; border-radius: 16px; border: 1px solid var(--line); background: var(--s1); color: var(--text); font: inherit; cursor: pointer; display: grid; gap: 1px; min-width: 0; }
 .ssw button b { color: var(--purple); font-size: 12px; } .ssw button span { font-weight: 700; font-size: 14px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ssw button small { font-size: 12px; }
 .ssw button.on { border-color: color-mix(in srgb, var(--purple) 60%, transparent); background: color-mix(in srgb, var(--purple) 14%, var(--s1)); }
-.sshint { margin: 4px 2px 10px; font-size: 13px; color: var(--sec); line-height: 1.5; } .sshint b { color: var(--text); }
-.slash { margin-left: 6px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--s2); color: var(--text); font: inherit; font-weight: 800; font-size: 13px; cursor: pointer; }
-.nums.dual .inp { font-size: 24px; letter-spacing: -.02em; } .nums.dual .u, .nums.dual .x { display: none; } .nums.dual { gap: 8px; }
 
 /* aktivitetsnote */
 .nform { margin: 8px 0 16px; }
@@ -508,3 +505,78 @@ body[data-view="pas"] { padding-bottom: calc(var(--tabh) + 92px); }
 .nsrc { display: block; margin-top: 8px; color: var(--ter); }
 .tabs a { font-size: 10.5px; }
 .empty { padding: 18px; border-radius: 22px; background: var(--s1); border: 1px solid var(--line); } .empty p { color: var(--sec); margin: 6px 0 0; }
+/* v23: forklaringskort med ikoner og punkter */
+details.gd .pz-body h4 { display: flex; align-items: center; gap: 6px; }
+details.gd .pz-body h4 .i { width: 15px; height: 15px; }
+details.gd.how .pz-ic { color: var(--teal); }
+details.gd.why .pz-ic, details.gd.why .pz-body h4 { color: var(--acc); }
+ul.tips { margin: 2px 0 4px; padding-left: 18px; display: grid; gap: 6px; line-height: 1.45; }
+ul.tips li::marker { color: var(--teal); }
+details.gd.why ul.tips li::marker { color: var(--acc); }
+p.src { display: flex; gap: 6px; align-items: flex-start; margin-top: 12px; font-size: 13px; color: var(--sec); }
+p.src .i { width: 15px; height: 15px; flex: none; margin-top: 2px; }
+/* v23: pause-ur */
+button.rb-clock { background: none; border: 0; color: inherit; text-align: left; padding: 0; font: inherit; cursor: pointer; }
+.v.vbtn { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.v.vbtn span small { font-size: 12px; opacity: .7; font-weight: 600; }
+.restgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 6px; }
+.restgrid .chip { min-height: 46px; justify-content: center; font-weight: 800; }
+.restgrid .chip.on { background: var(--acc); color: var(--ink); border-color: var(--acc); }
+.muted.small { font-size: 13px; }
+/* v23: glemt pas på forsiden */
+.stale { margin: 12px 0; padding: 14px 16px; border-radius: 22px; border: 1px solid var(--amber); background: var(--s1); display: grid; gap: 4px; }
+.stale b { color: var(--amber); } .stale span { color: var(--sec); font-size: 14px; }
+.stale-a { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.fin-next { margin: 14px 0 4px; color: var(--sec); } .fin-next b { color: var(--text); }
+.tsteps { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; color: var(--sec); } .tsteps b { color: var(--text); }
+/* v23: programeditor i afsnit */
+details.edsec { border: 1px solid var(--line); border-radius: 18px; padding: 12px 14px; background: var(--s1); display: grid; gap: 10px; }
+details.edsec > summary { cursor: pointer; font-weight: 800; list-style: none; }
+details.edsec > summary::-webkit-details-marker { display: none; }
+details.edsec > summary::after { content: '▾'; float: right; color: var(--sec); }
+details.edsec[open] > summary { margin-bottom: 8px; }
+details.edsec fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 10px; }
+/* v23: ny Historik */
+.hsum.four { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.hsum.four b { font-size: 22px; } .hsum b small { font-size: 13px; color: var(--sec); font-weight: 700; }
+.hweeks { display: flex; gap: 6px; align-items: flex-end; height: 64px; margin: 12px 2px 14px; }
+.hweeks div { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.hweeks i { width: 100%; min-height: 3px; border-radius: 6px; background: var(--s2); }
+.hweeks div.now i { background: var(--acc); }
+.hweeks small { font-size: 11px; color: var(--ter, var(--sec)); font-weight: 700; }
+details.hpass, details.hsess { margin-top: 12px; border-radius: 22px; background: var(--s1); border: 1px solid var(--line); padding: 12px 14px; }
+details.hpass > summary, details.hsess > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; }
+details.hpass > summary::-webkit-details-marker, details.hsess > summary::-webkit-details-marker { display: none; }
+details.hpass[open] > summary .pz-open { transform: rotate(180deg); }
+.hp-main { flex: 1; display: grid; } .hp-main small { color: var(--sec); font-size: 13px; }
+.hxs { display: grid; gap: 8px; margin-top: 12px; }
+a.hx { display: block; padding: 12px 14px; border-radius: 16px; background: var(--s2, rgba(255,255,255,.04)); color: inherit; text-decoration: none; }
+.hx-top { display: flex; align-items: center; gap: 8px; justify-content: space-between; margin-bottom: 6px; }
+.hx-body { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.hx-body small { display: block; margin-top: 6px; font-size: 12px; }
+.setpills span.more { opacity: .7; }
+.hs-meta { text-align: right; font-size: 13px; color: var(--sec); font-weight: 700; }
+.hs-body { margin-top: 12px; display: grid; gap: 10px; }
+.hs-stats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--sec); } .hs-stats b { color: var(--text); font-size: 15px; }
+.hs-ex { display: grid; gap: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
+.hx .setpills span { background: var(--s1); }
+/* v23: iPhone-rettelser */
+/* Pas-headeren må ikke glide ind under statusbar/Dynamic Island */
+.top { top: 0; padding-top: calc(8px + env(safe-area-inset-top)); margin-top: calc(-1 * env(safe-area-inset-top)); }
+/* Pause-baren må ikke dække det nederste indhold */
+body[data-view="pas"]:has(.restbar) { padding-bottom: calc(var(--tabh) + 190px); }
+/* Opdateringsknappen øverst, så den ikke dækker Næste/Afslut */
+.upd { bottom: auto; top: calc(env(safe-area-inset-top) + 8px); }
+/* Dialoger: ingen scroll bagved, skuffen ruller selv */
+body:has(dialog[open]) { overflow: hidden; }
+dialog.sheet { overscroll-behavior: contain; max-height: 88dvh; overflow: auto; }
+/* Ingen dobbelttryk-zoom på knapper */
+button, a, .mc, .chip, input, select, textarea { touch-action: manipulation; }
+/* Større trykflader */
+.prog button { height: 4px; padding: 18px 0; margin: -18px 0; background-clip: content-box; }
+.prog { padding-top: 14px; padding-bottom: 12px; }
+.syncmini { min-height: 44px; display: inline-flex; align-items: center; }
+.dpill button { min-width: 36px; min-height: 36px; }
+.seg button, .btn.small, .chip { min-height: 44px; }
+/* Pause-baren må gerne bryde linjen på smalle telefoner */
+.restbar { flex-wrap: wrap; row-gap: 8px; }

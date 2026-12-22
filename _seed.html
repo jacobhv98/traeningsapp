@@ -1,0 +1,13 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Lokal test</title>
+<p>Indlæser kopi af træning og ernæring (synk slået fra)…</p>
+<script>
+Promise.all([fetch('_testdata.json',{cache:'no-store'}).then(r=>r.json()), fetch('_ernaering.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null)]).then(([d,ern])=>{
+  localStorage.setItem('traening.data.v1', JSON.stringify(d));
+  if (ern) localStorage.setItem('traening.ernaering.v1', JSON.stringify({fetchedAt: Date.now(), d: ern}));
+  const c = JSON.parse(localStorage.getItem('traening.cfg.v1')||'{}');
+  c.token=''; c.dirty=false; localStorage.setItem('traening.cfg.v1', JSON.stringify(c));
+  localStorage.removeItem('traening.rest');
+  navigator.serviceWorker?.getRegistrations().then(rs=>rs.forEach(r=>r.unregister()));
+  location.href='./';
+});
+</script>

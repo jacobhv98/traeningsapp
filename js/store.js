@@ -11,12 +11,14 @@ export const empty = () => ({
   targets: [], sessions: [], activities: [],
 });
 
-export let data = JSON.parse(localStorage.getItem(KEY) || 'null') || empty();
+// Korrupt lager må ikke give hvid skærm: start tomt, og hent fra skyen ved næste synk.
+const readJson = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
+export let data = readJson(KEY) || empty();
 export const cfg = Object.assign({ owner: 'jacobhv98', repo: 'traening-data', path: 'data.json', token: '', lastSync: '', dirty: false },
-  JSON.parse(localStorage.getItem(CFG) || '{}'));
+  readJson(CFG) || {});
 
 export function save(markDirty = true) {
-  localStorage.setItem(KEY, JSON.stringify(data));
+  try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { document.getElementById('toast')?.replaceChildren('Telefonens lager er fuldt. Synk nu, og frigør plads.'); document.getElementById('toast')?.setAttribute('class', 'show err'); }
   if (markDirty) { cfg.dirty = true; rev++; queueSync(); }
   saveCfg();
 }
@@ -41,6 +43,7 @@ function b64encode(s) {
 }
 const b64decode = (b) => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\n/g, '')), c => c.charCodeAt(0)));
 
+const NO_ACCESS = 'Tokenet har ikke adgang til traening-data. Ret tokenet på GitHub: Repository access → Only select repositories → traening-data, og Contents → Read and write.';
 async function gh(method, body, path = cfg.path) {
   const url = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${path}`;
   const res = await fetch(url, {
@@ -48,8 +51,12 @@ async function gh(method, body, path = cfg.path) {
     headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/vnd.github+json' },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (res.status === 404 && method === 'GET') return null;
-  if (!res.ok) throw new Error(`GitHub svarede ${res.status}. ${res.status === 401 ? 'Tokenet er ugyldigt eller udløbet.' : res.status === 409 ? 'Filen blev ændret samtidig. Prøv igen.' : ''}`);
+  if (res.status === 404 && method === 'GET') {
+    // 404 på data.json skyldes næsten altid, at tokenet ikke har adgang til repoet (GitHub skjuler private repoer).
+    if (path === cfg.path) { const r = await fetch(`https://api.github.com/repos/${cfg.owner}/${cfg.repo}`, { headers: { Authorization: `Bearer ${cfg.token}` }, cache: 'no-store' }); if (r.status === 404) throw new Error(NO_ACCESS); }
+    return null;
+  }
+  if (!res.ok) throw new Error(`GitHub svarede ${res.status}. ${res.status === 401 ? 'Tokenet er ugyldigt eller udløbet.' : res.status === 409 ? 'Filen blev ændret samtidig. Prøv igen.' : res.status === 404 || res.status === 403 ? NO_ACCESS : ''}`);
   return res.json();
 }
 
