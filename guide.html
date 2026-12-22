@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<title>Træning: sådan får du appen på iPhone</title>
+<style>
+  @font-face { font-family: Manrope; src: url(fonts/manrope.woff2) format('woff2'); font-weight: 400 800; }
+  :root { --bg: #0b0d12; --s1: #151922; --line: #252b37; --text: #f3f5f8; --sec: #a3abba; --acc: #ff6a3d; --teal: #4fd1e8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 500 17px/1.5 Manrope, system-ui, sans-serif; padding: calc(20px + env(safe-area-inset-top)) 20px calc(32px + env(safe-area-inset-bottom)); }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 30px; line-height: 1.15; margin: 0 0 6px; letter-spacing: -.02em; }
+  h2 { font-size: 19px; margin: 28px 0 10px; color: var(--acc); }
+  p.lead { color: var(--sec); margin: 0 0 18px; }
+  ol { padding-left: 0; list-style: none; counter-reset: s; display: grid; gap: 10px; margin: 0; }
+  ol li { counter-increment: s; background: var(--s1); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px 14px 56px; position: relative; }
+  ol li::before { content: counter(s); position: absolute; left: 14px; top: 13px; width: 30px; height: 30px; border-radius: 50%; background: var(--acc); color: #1a0a04; font-weight: 800; display: grid; place-items: center; }
+  b { color: var(--text); } .muted { color: var(--sec); font-size: 15px; }
+  ul { margin: 6px 0 0; padding-left: 18px; color: var(--sec); }
+  a.btn { display: block; text-align: center; margin: 22px 0 0; padding: 16px; border-radius: 18px; background: var(--acc); color: #1a0a04; font-weight: 800; text-decoration: none; font-size: 18px; }
+  .tip { background: var(--s1); border-left: 3px solid var(--teal); border-radius: 12px; padding: 12px 14px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Træning på din iPhone</h1>
+  <p class="lead">Tager ca. 3 minutter, og det skal kun gøres én gang.</p>
+
+  <h2>1. Læg appen på hjemmeskærmen</h2>
+  <ol>
+    <li>Åbn denne side i <b>Safari</b> (ikke Chrome).</li>
+    <li>Tryk på <b>Del-knappen</b> (firkant med pil op) nederst.</li>
+    <li>Vælg <b>Føj til hjemmeskærm</b>, og tryk <b>Tilføj</b>.</li>
+    <li>Åbn appen fra det nye <b>Træning</b>-ikon. Brug altid ikonet: det gemmer sine data adskilt fra Safari.</li>
+  </ol>
+
+  <h2>2. Forbind til dit program</h2>
+  <ol>
+    <li>Appen viser <b>Forbind din træning</b>. Tryk <b>Opret token på GitHub</b>, og log ind.</li>
+    <li><b>Repository access:</b> vælg <b>Only select repositories</b> og derefter <b>traening-data</b>.</li>
+    <li><b>Permissions → Contents:</b> sæt til <b>Read and write</b>.</li>
+    <li>Tryk <b>Generate token</b>, kopiér det, og indsæt det i appen. Tryk <b>Forbind og hent mit program</b>.</li>
+    <li>Står der <b>Gemt i skyen ✓</b>, er du klar.</li>
+  </ol>
+  <p class="muted">Tokenet gemmes kun på telefonen. Del det aldrig med andre.</p>
+
+  <h2>3. I fitnesscentret</h2>
+  <ol>
+    <li>Tryk <b>Start pas</b>. Lav opvarmningen, eller spring den over.</li>
+    <li>Skriv kg og reps. Tryk <b>Færdig</b> på tastaturet eller <b>✓</b> for at logge sættet.</li>
+    <li>Pause-uret starter selv. <b>Tryk på uret</b> for at vælge en anden tid i dag. ★ er anbefalingen fra dine bøger.</li>
+    <li>Lav pauseøvelsen, og tryk <b>✓ Mobilitet</b>. Uret kører videre.</li>
+    <li>Tryk <b>Næste</b> for at stille op til næste øvelse. Pausen fortsætter.</li>
+  </ol>
+  <div class="tip">Slå <b>lydløs fra</b>, så du hører bippet, når pausen er slut. Skærmen holdes tændt under passet. Det kan slås fra under Mere → Indstillinger.</div>
+
+  <h2>Godt at vide</h2>
+  <ul>
+    <li><b>Offline:</b> appen virker uden net. Dine sæt gemmes på telefonen og sendes, når du er online igen.</li>
+    <li><b>Strøm:</b> appen arbejder ikke i baggrunden. Den synker kun, når du ændrer noget (eller hvert 10. minut, når du åbner den). Den største strømforbruger er skærmen under passet.</li>
+    <li><b>Ny version:</b> luk appen helt, og åbn den igen. Tryk på den orange knap <b>Ny version klar</b>, hvis den kommer.</li>
+  </ul>
+
+  <a class="btn" href="./">Åbn appen</a>
+</main>
+</body>
+</html>
