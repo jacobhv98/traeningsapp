@@ -143,7 +143,7 @@ function ernaeringView() {
     ${nutCard('list', 'Mine systemer', 'Fem faste regler mod cravings', sys)}
     <details class="gd nut" id="mindsec"><summary><span class="pz-ic">${icon('wave')}</span><span class="pz-main"><b>Top 5 mindfulness</b><span>Når trangen kommer</span></span><span class="pz-open">${icon('chevd')}</span></summary><div class="pz-body">${mind}</div></details>
   </section>`;
-  fetchErnaering().then(ok => { if (ok && location.hash.startsWith('#/ernaering') && !document.querySelector('details.nut[open] ~ *:focus')) ernaeringView(); });
+  fetchErnaering().then(ok => { if (ok && location.hash.startsWith('#/ernaering') && !busy()) render(); });
 }
 acts.trang = () => { const sec = $('#mindsec'), first = $('#mind0'); if (sec) sec.open = true; if (first) { first.open = true; first.scrollIntoView({ block: 'center' }); } };
 
@@ -195,7 +195,7 @@ function home() {
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v23';
+const APP_VERSION = 'v24';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;
@@ -319,7 +319,9 @@ function session() {
   const target = data.targets.find(t => t.id === entry.exerciseId && !t.deleted);
   const sugg = L.suggestNext(hist, variant, s.block);
   const nRows = Math.max(tgt.sets || 3, entry.sets.length) + (entry.extra || 0);
-  const resting = rest && rest.exId === entry.exerciseId && rest.until > Date.now();
+  // Pausen kører videre, selv om du går til næste øvelse for at stille op.
+  const resting = rest && rest.until > Date.now();
+  const restHere = resting && rest.exId === entry.exerciseId;
   const pz = ex.pause;
   const pzWhere = pz ? data.program.passes.flatMap(q => q.exercises.filter(x => x.pause?.name === pz.name).map(x => `${x.name} (${q.name})`)) : [];
   const isLast = idx === s.entries.length - 1;
@@ -416,7 +418,7 @@ function session() {
           <span class="n">${i + 1}</span>
           <div class="mid">
             <div class="nums">
-              <input class="inp kg" inputmode="decimal" data-row="${i}" data-f="kg" value="${show(rowVal(i, 'kg'))}" placeholder="${ph(i, 'kg') || '0'}" aria-label="Kg, sæt ${i + 1}"><span class="u">kg</span>
+              <input class="inp kg" inputmode="decimal" data-row="${i}" data-f="kg" value="${show(rowVal(i, 'kg'))}" placeholder="${ph(i, 'kg') || 'kg'}" aria-label="Kg, sæt ${i + 1}"><span class="u">kg</span>
               <span class="x">×</span>
               <input class="inp rp" inputmode="numeric" data-row="${i}" data-f="reps" value="${rowVal(i, 'reps') ?? ''}" placeholder="${ph(i, 'reps')}" aria-label="Reps, sæt ${i + 1}"><span class="u">reps</span>
             </div>
@@ -474,8 +476,8 @@ function session() {
     <button class="btn ghost rb15" data-act="rest15" data-d="-15" aria-label="15 sekunder mindre">−15</button>
     <button type="button" class="rb-clock" data-act="openRest" aria-label="Ændr pausens længde"><small>Pause · tryk for at ændre</small><b id="clock">${clockText()}</b></button>
     <button class="btn ghost rb15" data-act="rest15" data-d="15" aria-label="15 sekunder mere">+15</button>
-    ${pz ? `<button class="btn tonal" data-act="pz" data-v="1">Udført</button>` : ''}
-    <button class="btn ghost" data-act="endrest">Spring over</button>
+    ${pz && restHere && !rest.pzDone ? `<button class="btn tonal" data-act="pz" data-v="1">${icon('check')} ${pz.kind === 'skulder' ? 'Skulder' : 'Mobilitet'}</button>` : pz && restHere ? `<span class="rb-ok">${icon('check')}</span>` : ''}
+    <button class="btn ghost icon" data-act="endrest" aria-label="Stop pausen">${icon('x')}</button>
   </div>` : ''}
   <nav class="exbar">
     <button class="btn icon" data-act="move" data-d="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Forrige øvelse">${icon('chevl')}</button>
@@ -535,7 +537,9 @@ const num = (v) => parseFloat(String(v ?? '').replace(',', '.'));
 acts.done = ({ i }) => {
   const s = active(), entry = s.entries[s.cursor || 0];
   const val = (f) => { const el = app.querySelector(`input[data-row="${i}"][data-f="${f}"]`); return el.value.trim() !== '' ? el.value : el.placeholder; };
-  const kg = num(val('kg')) || 0;
+  const kgRaw = num(val('kg'));
+  if (Number.isNaN(kgRaw)) return toast('Skriv kg (0 ved kropsvægt)', true);
+  const kg = kgRaw || 0;
   const reps = parseInt(val('reps'), 10);
   if (!reps) return toast('Skriv antal reps', true);
   entry.sets.push({ kg, reps }); delete entry.draft?.[i]; entry.skipped = undefined; focusNext = true;
@@ -544,7 +548,8 @@ acts.done = ({ i }) => {
   const pr = ex ? pairOf(passById(s.passId), ex) : null;
   const oEx = pr ? (pr.first === ex ? pr.second : pr.first) : null;
   const j = oEx ? s.entries.findIndex(e => e.exerciseId === oEx.id) : -1;
-  const live = j >= 0 && !s.entries[j].skipped;
+  const goalSets = (e) => { const x = exById(e.exerciseId); return (L.parseTarget(((x?.variants || {})[s.block] || x?.variants?.std || {}).text || '').sets || 3) + (e.extra || 0); };
+  const live = j >= 0 && !s.entries[j].skipped && s.entries[j].sets.length < goalSets(s.entries[j]);
   if (live && pr.first === ex) { s.cursor = j; upsert('sessions', s); toast(`Superset: nu ${s.entries[j].name}`); return render(); }
   const restOn = live ? pr.first.id : entry.exerciseId;
   // Pause: dagens valg (sat via uret) vinder over programmets evidensbaserede standard.
@@ -587,10 +592,9 @@ acts.mobAdd = () => {
 };
 acts.pz = ({ v }) => {
   const s = active(), entry = s.entries[s.cursor || 0];
-  if (rest) entry.pauseDone[rest.setIdx] = v === '1';
-  if (v === '1') setMob(entry, Math.max(entry.mobDone || 0, entry.pauseDone.filter(Boolean).length));
-  upsert('sessions', s); toast('Pauseøvelse udført');
-  rest = null; localStorage.removeItem('traening.rest'); render();
+  if (rest) { entry.pauseDone[rest.setIdx] = v === '1'; rest.pzDone = true; localStorage.setItem('traening.rest', JSON.stringify(rest)); }
+  if (v === '1') setMob(entry, (entry.mobDone || 0) + 1);
+  upsert('sessions', s); toast('Pauseøvelse udført. Pausen kører videre'); render();
 };
 // Pause-uret: vælg længde for resten af passet (programmets standard røres ikke).
 acts.openRest = () => $('#restpick')?.showModal();
@@ -605,7 +609,7 @@ acts.setRest = ({ v }) => {
   upsert('sessions', s); acts.closeSheets(); toast(v === 'std' ? 'Standardpause igen' : `Pause ${fmtRest(+v)} resten af passet`); render();
 };
 acts.endrest = () => { rest = null; localStorage.removeItem('traening.rest'); render(); };
-acts.openMore = () => $('#more').showModal();
+acts.openMore = () => { $('#more').showModal(); document.activeElement?.blur(); };
 acts.openLeave = () => $('#leave').showModal();
 acts.openSs = () => $('#sspick').showModal();
 acts.openSsFrom = () => { $('#more').close(); $('#sspick').showModal(); };
@@ -634,8 +638,8 @@ acts.saveMore = () => {
   if (e.swappedFrom) e.swapNote = $('#swapwhy').value.trim();
   upsert('sessions', s); $('#more').close(); toast('Gemt'); render();
 };
-acts.move = ({ d }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); s.cursor = Math.max(0, Math.min(s.entries.length - 1, (s.cursor || 0) + +d)); upsert('sessions', s); acts.endrest(); };
-acts.jump = ({ i }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); s.cursor = +i; upsert('sessions', s); acts.endrest(); };
+acts.move = ({ d }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); s.cursor = Math.max(0, Math.min(s.entries.length - 1, (s.cursor || 0) + +d)); upsert('sessions', s); render(); };
+acts.jump = ({ i }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); s.cursor = +i; upsert('sessions', s); render(); };
 acts.skipEx = () => { const s = active(), e = s.entries[s.cursor || 0]; e.skipped = e.skipped ? undefined : true; upsert('sessions', s); render(); };
 // Udskift: lille felt i passet. Gælder kun i dag; fast ændring sker under Program.
 let swapOpen = false;
