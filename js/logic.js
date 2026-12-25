@@ -152,6 +152,7 @@ export function mergeData(local, remote) {
     sessions: mergeList(local.sessions, remote.sessions),
     activities: mergeList(local.activities, remote.activities),
     library: mergeList(local.library, remote.library),
+    groups: mergeList(local.groups, remote.groups),
   };
 }
 
@@ -160,7 +161,22 @@ export function mergeData(local, remote) {
 // Navnet binder: programmets øvelser, pauseøvelser og opvarmning med samme navn hører til samme post.
 // Programmet beholder sin egen kopi af teksterne, så pas virker alene (offline, AI-skills, ældre app).
 export const normName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
-export const KINDS = { styrke: 'Styrke', mobilitet: 'Mobilitet', skulder: 'Skulder' };
+export const KINDS = { styrke: 'Styrke', mobilitet: 'Mobilitet', skulder: 'Skulder', opvarmning: 'Opvarmning' };
+// Kategorier er faste, grupperne under dem (muskelgrupper) ligger i data.groups og kan tilføjes, omdøbes og slettes i appen.
+export const CATS = { push: 'Push', pull: 'Pull', ben: 'Ben', core: 'Core', mobilitet: 'Mobilitet', opvarmning: 'Opvarmning' };
+const SEED = { push: ['Bryst', 'Skuldre', 'Triceps'], pull: ['Ryg', 'Bagskulder', 'Biceps', 'Underarme'], ben: ['Eksplosivt', 'Forlår', 'Baglår', 'Baller', 'Lyske', 'Lægge'], core: ['Mave og core'],
+  mobilitet: ['Hofte og lyske', 'Ryg og skulder', 'Baglår', 'Ankel og balance', 'Skulder, genoptræning'], opvarmning: ['Overkrop', 'Underkrop', 'Opvarmningssæt'] };
+export const REHAB = 'mobilitet-skulder-genoptraening';
+export const catGroups = (d, cat) => (d.groups || []).filter(g => !g.deleted && g.cat === cat);
+export const groupOf = (d, x) => (d.groups || []).find(g => g.id === x.grp && !g.deleted) || null;
+export const catOf = (d, x) => groupOf(d, x)?.cat || (x.kind === 'opvarmning' ? 'opvarmning' : isMob(x) ? 'mobilitet' : 'andet');
+export const kindOf = (g) => (g.cat === 'opvarmning' ? 'opvarmning' : g.id === REHAB ? 'skulder' : g.cat === 'mobilitet' ? 'mobilitet' : 'styrke');
+export function addGroup(d, cat, name) {
+  const n = String(name || '').trim(); if (!n || !CATS[cat]) return null;
+  const same = catGroups(d, cat).find(g => normName(g.name) === normName(n)); if (same) return same;
+  const id = `${cat}-${slug(n)}`, g = { id: (d.groups ||= []).some(x => x.id === id) ? `${id}-${uid()}` : id, cat, name: n, updatedAt: now() };
+  d.groups.push(g); return g;
+}
 export const isMob = (x) => !!x?.kind && x.kind !== 'styrke';
 const TXT = ['video', 'steps', 'focus', 'why', 'whyEx', 'src'];
 const slug = (s) => normName(s).replace(/æ/g, 'ae').replace(/ø/g, 'oe').replace(/å/g, 'aa').normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
@@ -170,11 +186,11 @@ export const libFind = (d, name) => libItems(d).find(x => normName(x.name) === n
 export const normDose = (t) => { const s = String(t || '').trim(); return /\d\s*[×x]\s*\d/i.test(s) ? s : /\d/.test(s) ? `1 × ${s}` : '2 × 8'; };
 
 export function libNew(d, f) {
-  const base = 'lib-' + slug(f.name), mob = isMob(f);
+  const base = 'lib-' + slug(f.name), mob = isMob(f), dose = f.kind === 'opvarmning' ? f.dose || '1 × 10' : normDose(f.dose);
   return {
-    id: (d.library || []).some(x => x.id === base) ? `${base}-${uid()}` : base, name: f.name.trim(), kind: f.kind || 'styrke',
+    id: (d.library || []).some(x => x.id === base) ? `${base}-${uid()}` : base, name: f.name.trim(), kind: f.kind || 'styrke', ...(f.grp || f.kind === 'skulder' ? { grp: f.grp || REHAB } : {}),
     ...Object.fromEntries(TXT.map(k => [k, f[k] || ''])),
-    ...(mob ? { dose: normDose(f.dose) } : { std: f.std || '3 × 8-10', hyp: f.hyp || '3 × 10-12', deload: f.deload || '2 × 8 @ RPE 6' }),
+    ...(mob ? { dose } : { std: f.std || '3 × 8-10', hyp: f.hyp || '3 × 10-12', deload: f.deload || '2 × 8 @ RPE 6' }),
     restSec: f.restSec ?? (mob ? 0 : 90), updatedAt: now(),
   };
 }
@@ -194,9 +210,11 @@ export function libUses(d, name) {
 export function ensureLibrary(d) {
   d.library ||= [];
   const seen = new Set(), fresh = new Map(); let changed = false;
+  // Fast, gammelt stempel: startgrupperne må aldrig overskrive en gruppe, der er omdøbt eller slettet på en anden enhed.
+  if (!d.groups?.length) { d.groups = Object.entries(SEED).flatMap(([cat, ns]) => ns.map(name => ({ id: `${cat}-${slug(name)}`, cat, name, updatedAt: '2026-12-25T00:00:00.000Z' }))); changed = true; }
   const take = (f) => {
     const n = normName(f.name); if (!n) return;
-    if (seen.has(n)) { const it = fresh.get(n); if (it?.dose && f.dose && !/\d/.test(it.raw) && /\d/.test(f.dose)) { it.dose = normDose(f.dose); it.raw = f.dose; } return; }
+    if (seen.has(n)) { const it = fresh.get(n); if (it?.dose && f.dose && !/\d/.test(it.raw) && /\d/.test(f.dose)) { it.dose = it.kind === 'opvarmning' ? f.dose : normDose(f.dose); it.raw = f.dose; } return; }
     seen.add(n);
     const it = libFind(d, f.name);
     if (!it) {
@@ -211,6 +229,7 @@ export function ensureLibrary(d) {
   const all = d.program.passes.flatMap(p => p.exercises);
   for (const e of all) take({ ...e, std: e.variants?.std?.text, hyp: e.variants?.hyp?.text, deload: e.variants?.deload?.text, dose: e.variants?.std?.text });
   for (const e of all) if (e.pause?.name) take({ name: e.pause.name, kind: e.pause.kind || 'mobilitet', video: e.pause.link, steps: e.pause.steps, why: e.pause.why, dose: e.pause.dose });
+  for (const p of d.program.passes) for (const w of p.warmup || []) take({ name: w.step, kind: 'opvarmning', dose: w.dose });
   for (const x of fresh.values()) delete x.raw;
   return changed;
 }
@@ -219,11 +238,11 @@ export function libUpdate(d, item, f) {
   const uses = libUses(d, item.name), ch = ['name', 'kind', ...TXT].filter(k => f[k] !== undefined && f[k] !== (item[k] ?? ''));
   for (const u of uses) for (const k of ch) {
     if (u.as === 'opvarmning') { if (k === 'name') u.o.step = f.name; }
-    else if (u.as === 'pause') { if (k === 'name') u.o.name = f.name; else if (k === 'video') u.o.link = f.video; else if (k === 'steps' || k === 'why') u.o[k] = f[k]; else if (k === 'kind' && f.kind !== 'styrke') u.o.kind = f.kind; }
+    else if (u.as === 'pause') { if (k === 'name') u.o.name = f.name; else if (k === 'video') u.o.link = f.video; else if (k === 'steps' || k === 'why') u.o[k] = f[k]; else if (k === 'kind' && (f.kind === 'mobilitet' || f.kind === 'skulder')) u.o.kind = f.kind; }
     else u.o[k] = f[k];
   }
   Object.assign(item, f, { updatedAt: now() });
-  if (isMob(item)) item.dose = normDose(item.dose);
+  if (isMob(item) && item.kind !== 'opvarmning') item.dose = normDose(item.dose);
   return uses.length && ch.length > 0;
 }
 export function exFromLib(item, passId) {
@@ -285,7 +304,7 @@ export function toProgramMd(d) {
     L.push('');
   }
   const lib = libItems(d).sort((a, b) => a.name.localeCompare(b.name, 'da'));
-  if (lib.length) L.push('## Øvelsesbibliotek', '| Øvelse | Type | Standard | Link |', '|---|---|---|---|', ...lib.map(x => `| ${x.name} | ${KINDS[x.kind] || x.kind} | ${x.dose || x.std || ''} | ${x.video || ''} |`), '');
+  if (lib.length) L.push('## Øvelsesbibliotek', '| Øvelse | Kategori | Gruppe | Standard | Link |', '|---|---|---|---|---|', ...lib.map(x => `| ${x.name} | ${CATS[catOf(d, x)] || 'Uden gruppe'} | ${groupOf(d, x)?.name || ''} | ${x.dose || x.std || ''} | ${x.video || ''} |`), '');
   return L.join('\n');
 }
 

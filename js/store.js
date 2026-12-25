@@ -8,7 +8,7 @@ export const empty = () => ({
   schemaVersion: 1,
   cycle: { startDate: new Date().toISOString().slice(0, 10), length: 8, deloadWeek: 8, block: 'std', weekOverride: null, updatedAt: '' },
   program: { passes: [], updatedAt: '' },
-  targets: [], sessions: [], activities: [], library: [],
+  targets: [], sessions: [], activities: [], library: [], groups: [],
 });
 
 // Korrupt lager må ikke give hvid skærm: start tomt, og hent fra skyen ved næste synk.
@@ -101,7 +101,7 @@ function countOf(d) {
 function verified(local, remote) {
   if (!remote) return false;
   const ok = (a, b) => a.every(x => { const y = b.find(z => z.id === x.id); return y && (y.updatedAt || '') >= (x.updatedAt || ''); });
-  return ok(local.sessions, remote.sessions) && ok(local.activities, remote.activities) && ok(local.targets, remote.targets) && ok(local.library || [], remote.library || [])
+  return ok(local.sessions, remote.sessions) && ok(local.activities, remote.activities) && ok(local.targets, remote.targets) && ok(local.library || [], remote.library || []) && ok(local.groups || [], remote.groups || [])
     && (remote.program.updatedAt || '') >= (local.program.updatedAt || '');
 }
 
@@ -129,8 +129,11 @@ export async function sync({ pushOnly = false } = {}) {
       }
     } catch { /* data.json er allerede gemt og bekræftet */ }
   }
-  // Midt i et pas beholdes lokale objekter, så et sæt du lige har skrevet ikke overskrives.
-  if (!pushOnly) data = mergeData(data, merged);
+  // Også midt i et pas hentes program, bibliotek og øvrige pas ned. Ellers retter du videre på et gammelt program,
+  // som så bliver det nyeste. Kun selve passet i gang beholdes, som det er på telefonen.
+  const live = pushOnly ? data.sessions.filter(s => s.status === 'active' && !s.deleted) : [];
+  data = mergeData(data, merged);
+  for (const s of live) { const i = data.sessions.findIndex(x => x.id === s.id); if (i >= 0) data.sessions[i] = s; }
   cfg.dirty = rev !== startRev;
   cfg.lastSync = now();
   save(false);
