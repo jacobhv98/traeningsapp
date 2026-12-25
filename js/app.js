@@ -6,6 +6,7 @@ const app = $('#app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Tegnede ikoner (24px, 2px streg), samme stil overalt.
 const ICONS = {
+  pen: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.2 6.2l2.1 2.1M17.7 15.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 17.8l2.1-2.1M17.7 8.3l2.1-2.1"/>',
   swap: '<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
@@ -205,7 +206,7 @@ function home() {
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v26';
+const APP_VERSION = 'v27';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;
@@ -359,6 +360,7 @@ function session() {
   const prev = hist[0]?.entry.sets || [];
   const target = data.targets.find(t => t.id === entry.exerciseId && !t.deleted);
   const sugg = L.suggestNext(hist, variant, s.block);
+  const oldNotes = L.notesFor(data, entry.swappedFrom ? null : entry.exerciseId, s.id, entry.name);
   const nRows = Math.max(tgt.sets || 3, entry.sets.length) + (entry.extra || 0);
   // Pausen kører videre, selv om du går til næste øvelse for at stille op.
   const resting = rest && rest.until > Date.now();
@@ -391,7 +393,7 @@ function session() {
   <header class="top">
     <button class="tb back" data-act="openLeave" aria-label="Forlad pas">${icon('chevl')}<span>${esc(p.name)}</span></button>
     <button class="tb mid" data-act="openOverview" aria-label="Vis alle øvelser">Øvelse ${idx + 1} af ${s.entries.length}${s.block === 'deload' ? ', deload' : ''}${icon('chevd')}</button>
-    <button class="nb-icon" data-act="openMore" aria-label="Note, udskift eller spring over">${icon('dots')}</button>
+    <button class="nb-icon" data-act="openMore" aria-label="Udskift eller spring over">${icon('dots')}</button>
   </header>
   <dialog class="sheet" id="leave"><div class="sheet-in">
     <h2>Forlad ${esc(p.name)}</h2>
@@ -494,11 +496,18 @@ function session() {
         ? `<h4>${icon('target')} Hvorfor netop denne øvelse</h4><p>${esc(gd.whyEx)}</p>${ex.whyDose && gd === ex ? `<h4>${icon('reps')} Hvorfor ${esc(ex.variants?.std?.text || 'dette antal')}</h4><p>${esc(ex.whyDose)}</p>` : ''}${ex.restWhy && gd === ex ? `<h4>Hvorfor ${fmtRest(ex.restSec)} pause</h4><p>${esc(ex.restWhy)}</p>` : ''}${gd.src ? `<p class="src">${icon('book')} ${esc(gd.src)}</p>` : ''}`
         : `<p>${esc(gd.why)}</p>`}</div></details>` : ''}
 
+    <section class="exnotes" aria-labelledby="exn-h">
+      <h2 id="exn-h">${icon('pen')} Noter</h2>
+      <textarea id="exnote" rows="3" aria-label="Note til ${esc(entry.name)} i dag" placeholder="Hvordan føltes øvelsen i dag?">${esc(entry.note || '')}</textarea>
+      <div class="formline" role="group" aria-label="Dagsform for hele passet"><small>Dagsform, gælder hele passet</small>
+        <div class="chips">${Object.entries(L.FORMS).map(([k, t]) => `<button type="button" class="chip ${s.form === k ? 'on' : ''}" data-act="form" data-v="${k}" aria-pressed="${s.form === k}">${t}</button>`).join('')}</div>
+        ${L.isOff(s) ? '<p class="muted small">Dagens vægte bruges ikke som udgangspunkt for næste mål, hvis du har et friskt pas fra de sidste 4 uger.</p>' : ''}</div>
+      ${oldNotes.length ? `<h3>Tidligere noter</h3><ul class="oldnotes">${oldNotes.slice(0, 3).map(h => `<li><small>${h.session.date ? fmtDate(h.session.date) : `Gammelt ark${h.session.week ? `, uge ${h.session.week}` : ''}`}${L.isOff(h.session) ? ` · ${L.FORMS[h.session.form]}` : ''}</small><p>${esc(h.entry.note)}</p></li>`).join('')}</ul>${oldNotes.length > 3 && ex.id ? `<a class="btn small" href="#/historik/${ex.id}">Se alle ${oldNotes.length}</a>` : ''}` : ''}
+    </section>
+
     <dialog class="sheet" id="more">
       <form method="dialog" class="sheet-in">
         <h2>${esc(entry.name)}</h2>
-        
-        <label class="field">Note til i dag<textarea id="exnote" rows="2" placeholder="Fx tungt i dag, ondt i skulderen">${esc(entry.note)}</textarea></label>
         <label class="field">Lavede en anden øvelse<input id="swapname" list="libnames" autocorrect="off" spellcheck="false" autocapitalize="words" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Vælg eller skriv"></label><datalist id="libnames">${sortedLib().map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
         <label class="field">Hvorfor<input id="swapwhy" value="${esc(entry.swapNote)}" placeholder="Valgfrit"></label>
         <div class="sheet-actions">
@@ -545,6 +554,10 @@ function session() {
     inp.addEventListener('change', () => { clearTimeout(tm); commit(i); });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
   });
+  // Noten gemmes, mens du skriver. Slå passet op igen, for synk kan have udskiftet objektet.
+  let nt; const noteEl = $('#exnote'), saveNote = () => { clearTimeout(nt); const cur = data.sessions.find(x => x.id === s.id), e = cur?.entries.find(x => x.exerciseId === entry.exerciseId); if (!e || (e.note || '') === noteEl.value) return; e.note = noteEl.value; upsert('sessions', cur); };
+  noteEl.addEventListener('input', () => { clearTimeout(nt); nt = setTimeout(saveNote, 500); });
+  noteEl.addEventListener('change', saveNote);
   if (resting) startTick();
   const nm = app.querySelector('.ex-name');
   if (nm) { let x0 = 0, y0 = 0; nm.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
@@ -673,12 +686,12 @@ acts.rest15 = ({ d }) => { if (!rest) return; rest.until += +d * 1000; localStor
 acts.why = () => toast('Dobbeltprogression: ramte alle sæt øverste reps sidst, stiger vægten 2,5 kg');
 acts.saveMore = () => {
   const s = active(), e = s.entries[s.cursor || 0];
-  e.note = $('#exnote').value.trim();
   const name = $('#swapname').value.trim();
   if (name && name !== e.name) { e.swappedFrom = e.swappedFrom || e.name; e.name = name; }
   if (e.swappedFrom) e.swapNote = $('#swapwhy').value.trim();
   upsert('sessions', s); $('#more').close(); toast('Gemt'); render();
 };
+acts.form = ({ v }) => { const s = active(), n = $('#exnote'); if (n) s.entries[s.cursor || 0].note = n.value; s.form = s.form === v ? undefined : v; upsert('sessions', s); render(); };
 acts.move = ({ d }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); s.cursor = Math.max(0, Math.min(s.entries.length - 1, (s.cursor || 0) + +d)); upsert('sessions', s); render(); };
 acts.jump = ({ i }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); s.cursor = +i; upsert('sessions', s); render(); };
 acts.skipEx = () => { const s = active(), e = s.entries[s.cursor || 0]; e.skipped = e.skipped ? undefined : true; upsert('sessions', s); render(); };

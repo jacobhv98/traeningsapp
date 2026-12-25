@@ -97,19 +97,24 @@ export const sortKey = (s) => (s.date ? toDate(s.date).getTime() : 0) + (s.week 
  * så +2,5 kg og start forfra ved nederste rep-mål. Ellers samme vægt, sigt efter +1 rep.
  * Deload: ca. 60 % af sidste vægt.
  */
-/**
- * Vælg det tidligere pas, som dagens forslag skal bygge på (dagsform).
- * history: fra historyFor(), nyeste først. Hvert element: { session, entry }.
- * session.form er 'frisk' | 'træt' | undefined (gamle pas uden mærkning = frisk).
- * Returnér ét element fra history (eller null, hvis history er tom).
- *
- * Mål (Jacobs valg 22-12): træt-pas ignoreres som reference, så forslaget bygger på
- * seneste FRISKE pas. Overvej: hvad hvis de sidste mange pas alle er træt-pas?
- * Skal et meget gammelt frisk pas stadig vinde (fx efter en pause eller nyt vægttab)?
- */
-export function pickReference(history) {
-  // TODO (Jacob): 5-10 linjer
-  return history[0] || null;
+// Dagsform (session.form): 'frisk' | 'træt' | 'ufokuseret'. Uden mærke regnes passet som friskt.
+export const FORMS = { frisk: 'Frisk', 'træt': 'Træt', ufokuseret: 'Ufokuseret' };
+export const isOff = (s) => s?.form === 'træt' || s?.form === 'ufokuseret';
+// Det pas, dagens forslag bygger på: seneste pas uden dårlig dagsform fra de sidste 28 dage, ellers seneste pas.
+// history: fra historyFor(), nyeste først.
+export function pickReference(history, now = new Date()) {
+  const last = history[0] || null;
+  if (!last || !isOff(last.session)) return last;
+  return history.find(h => !isOff(h.session) && h.session.date && now - toDate(h.session.date) <= 28 * 864e5) || last;
+}
+// Tidligere noter til en øvelse, nyeste først (også når øvelsen blev sprunget over).
+export function notesFor(data, exerciseId, exceptSessionId, name) {
+  const out = [];
+  for (const s of data.sessions) {
+    if (s.deleted || s.id === exceptSessionId) continue;
+    for (const e of s.entries) if (e.note?.trim() && (exerciseId ? e.exerciseId === exerciseId && !e.swappedFrom : normName(e.name) === normName(name))) out.push({ session: s, entry: e });
+  }
+  return out.sort((a, b) => sortKey(b.session) - sortKey(a.session));
 }
 
 export function suggestNext(history, variant, block) {
@@ -121,7 +126,8 @@ export function suggestNext(history, variant, block) {
   const lastAt = (j) => last[Math.min(j, last.length - 1)];
   const top = Math.max(...last.map(x => +x.kg));
   const build = (f) => Array.from({ length: n }, (_, j) => f(lastAt(j), j));
-  const wrap = (sets, why) => ({ sets, kg: sets[0].kg, reps: sets[0].reps, why });
+  const from = ref !== history[0] ? `Sidst var du ${history[0].session.form}, så målet bygger på dit pas ${toDate(ref.session.date).toLocaleDateString('da-DK', { day: 'numeric', month: 'short' })} ` : '';
+  const wrap = (sets, why) => ({ sets, kg: sets[0].kg, reps: sets[0].reps, why: from ? from + '· ' + why.replace(/ sidst/, ' dér') : why });
   if (block === 'deload') return wrap(build(x => ({ kg: Math.round(+x.kg * 0.6 / 2.5) * 2.5, reps: repLo || x.reps })), 'Deload: ca. 60 % af sidste vægt, let og kontrolleret');
   if (!repHi || !repLo) return null;
   const atTop = last.filter(x => +x.kg === top);
@@ -270,7 +276,7 @@ export function toCsv(d) {
   const passName = (id) => d.program.passes.find(p => p.id === id)?.name || '';
   const done = d.sessions.filter(s => !s.deleted && s.status !== 'active');
   const sets = [row(['dato', 'uge_nr', 'uge_i_cyklus', 'blok', 'pas', 'pas_navn', 'oevelse_id', 'oevelse', 'byttet_fra', 'saet_nr', 'kg', 'reps', 'e1rm_kg', 'volumen_kg', 'pauseoevelse_udfoert', 'mobilitet_saet', 'note_oevelse', 'note_pas', 'kilde', 'session_id'])];
-  const sess = [row(['session_id', 'dato', 'start', 'slut', 'varighed_min', 'pas', 'pas_navn', 'uge_nr', 'uge_i_cyklus', 'blok', 'oevelser_logget', 'saet', 'volumen_kg', 'opvarmning_udfoert', 'opvarmning_total', 'opvarmning_sprunget_over', 'mobilitet_saet', 'note', 'kilde'])];
+  const sess = [row(['session_id', 'dato', 'start', 'slut', 'varighed_min', 'pas', 'pas_navn', 'uge_nr', 'uge_i_cyklus', 'blok', 'oevelser_logget', 'saet', 'volumen_kg', 'opvarmning_udfoert', 'opvarmning_total', 'opvarmning_sprunget_over', 'mobilitet_saet', 'note', 'kilde', 'dagsform'])];
   for (const s of done) {
     const kilde = s.imported ? 'importeret' : 'app';
     let nSets = 0, vol = 0, logged = 0, mob = 0;
@@ -283,7 +289,7 @@ export function toCsv(d) {
     }
     const wu = (s.warmupDone || []).filter(Boolean).length, wuTot = d.program.passes.find(p => p.id === s.passId)?.warmup?.length || '';
     const mins = s.startedAt && s.finishedAt ? Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) : '';
-    sess.push(row([s.id, s.date, s.startedAt, s.finishedAt, mins, s.passId, passName(s.passId), s.weekNo, s.week, s.block, logged, nSets, Math.round(vol), s.imported ? '' : wu, s.imported ? '' : wuTot, s.warmupSkipped ? 'ja' : '', mob || '', s.note, kilde]));
+    sess.push(row([s.id, s.date, s.startedAt, s.finishedAt, mins, s.passId, passName(s.passId), s.weekNo, s.week, s.block, logged, nSets, Math.round(vol), s.imported ? '' : wu, s.imported ? '' : wuTot, s.warmupSkipped ? 'ja' : '', mob || '', s.note, kilde, s.form || '']));
   }
   const acts = [row(['dato', 'type', 'minutter', 'km', 'tempo_min_pr_km', 'kcal', 'gns_puls', 'note', 'id'])];
   for (const a of d.activities.filter(a => !a.deleted)) acts.push(row([a.date, a.type, a.minutes, a.km, a.km && a.minutes ? (a.minutes / a.km).toFixed(2) : '', a.kcal, a.hr, a.note, a.id]));

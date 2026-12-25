@@ -634,3 +634,18 @@ button, a, .mc, .chip, input, select, textarea { touch-action: manipulation; }
 .wuc { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; }
 .dose { flex: 1; min-width: 0; min-height: 44px; padding: 6px 12px; border: 0; border-radius: 12px; background: var(--s2); color: var(--text); font-size: 15px; font-weight: 700; text-align: left; cursor: pointer; }
 .wuc .ctl { display: flex; gap: 4px; } .wuc .ctl button { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 12px; background: var(--s2); color: var(--sec); cursor: pointer; } .wuc .ctl .rm { color: var(--red); } .wuc .ctl .i { width: 17px; height: 17px; }
+
+/* Noter nederst på øvelsen */
+.exnotes { margin-top: 12px; padding: 16px; border-radius: 22px; background: var(--s1); border: 1px solid var(--line); }
+.exnotes h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 16px; font-weight: 700; }
+.exnotes h2 .i { width: 20px; height: 20px; color: var(--acc); }
+.exnotes textarea { width: 100%; box-sizing: border-box; min-height: 84px; font-size: 16px; }
+.exnotes .formline { margin-top: 14px; }
+.exnotes small { color: var(--sec); font-size: 13px; font-weight: 600; }
+.exnotes .chips { flex-wrap: wrap; }
+.exnotes .chip.on { background: var(--acc); color: var(--ink); border-color: var(--acc); }
+.exnotes h3 { margin: 18px 0 4px; font-size: 14px; }
+.oldnotes { list-style: none; margin: 0; padding: 0; }
+.oldnotes li { padding: 10px 0; border-top: 1px solid var(--line); }
+.oldnotes li:first-child { border-top: 0; }
+.oldnotes p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
