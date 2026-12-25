@@ -2,7 +2,8 @@
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const now = () => new Date().toISOString();
-export const today = () => new Date().toISOString().slice(0, 10);
+// Lokal dato (sv-SE = ÅÅÅÅ-MM-DD). toISOString er UTC og gav gårsdagens dato lige efter midnat.
+export const today = () => new Date().toLocaleDateString('sv-SE');
 
 const DAY = 86400000;
 const toDate = (s) => new Date(s + 'T00:00:00');
@@ -21,8 +22,11 @@ export function currentWeek(cycle, dateStr = today()) {
 
 // Hvilken variant gælder: deload-ugen vinder, ellers den valgte blok (std/hyp).
 // Træningsuge efter gennemførte pas, ikke kalenderen: når alle pas i ugen er gennemført, går appen selv videre til næste uge.
+// Pas, der tæller i ugen: mobilitetsprogrammer og tomme pas holder ikke ugen tilbage.
+export const isMobPass = (p) => p?.type === 'mobilitet';
+export const weekPasses = (data) => data.program.passes.filter(p => !isMobPass(p) && p.exercises.length);
 export function trainingAbsWeek(data) {
-  const c = data.cycle, ids = data.program.passes.map(p => p.id);
+  const c = data.cycle, ids = weekPasses(data).map(p => p.id);
   const base = c.weekOverride ? { abs: c.weekOverride.week, since: c.weekOverride.setOn } : { abs: 1, since: c.startDate };
   let w = base.abs;
   if (!ids.length) return w;
@@ -75,14 +79,11 @@ export function fmtSets(sets) {
 }
 
 // Alle tidligere udførte sæt for en øvelse (nyeste først), uden aktiv session.
-export function historyFor(data, exerciseId, exceptSessionId) {
-  const out = [];
-  for (const s of data.sessions) {
-    if (s.deleted || s.id === exceptSessionId) continue;
-    for (const e of s.entries) {
-      if (e.exerciseId === exerciseId && e.sets.length) out.push({ session: s, entry: e });
-    }
-  }
+// Dage, hvor øvelsen blev byttet ud, tæller ikke med. Har pladsen ingen historik endnu, bruges samme øvelse (navn) fra andre pas.
+export function historyFor(data, exerciseId, exceptSessionId, name) {
+  const find = (ok) => { const out = []; for (const s of data.sessions) { if (s.deleted || s.id === exceptSessionId) continue; for (const e of s.entries) if (e.sets.length && ok(e)) out.push({ session: s, entry: e }); } return out; };
+  let out = find(e => e.exerciseId === exerciseId && !e.swappedFrom);
+  if (!out.length && name) out = find(e => normName(e.name) === normName(name));
   return out.sort((a, b) => sortKey(b.session) - sortKey(a.session));
 }
 export const sortKey = (s) => (s.date ? toDate(s.date).getTime() : 0) + (s.week || 0);
@@ -96,8 +97,24 @@ export const sortKey = (s) => (s.date ? toDate(s.date).getTime() : 0) + (s.week 
  * så +2,5 kg og start forfra ved nederste rep-mål. Ellers samme vægt, sigt efter +1 rep.
  * Deload: ca. 60 % af sidste vægt.
  */
+/**
+ * Vælg det tidligere pas, som dagens forslag skal bygge på (dagsform).
+ * history: fra historyFor(), nyeste først. Hvert element: { session, entry }.
+ * session.form er 'frisk' | 'træt' | undefined (gamle pas uden mærkning = frisk).
+ * Returnér ét element fra history (eller null, hvis history er tom).
+ *
+ * Mål (Jacobs valg 22-12): træt-pas ignoreres som reference, så forslaget bygger på
+ * seneste FRISKE pas. Overvej: hvad hvis de sidste mange pas alle er træt-pas?
+ * Skal et meget gammelt frisk pas stadig vinde (fx efter en pause eller nyt vægttab)?
+ */
+export function pickReference(history) {
+  // TODO (Jacob): 5-10 linjer
+  return history[0] || null;
+}
+
 export function suggestNext(history, variant, block) {
-  const last = history[0]?.entry.sets?.filter(x => x.kg > 0 && x.reps > 0);
+  const ref = pickReference(history);
+  const last = ref?.entry.sets?.filter(x => x.kg > 0 && x.reps > 0);
   if (!last || !last.length) return null;
   const { sets: nTgt, repLo, repHi } = parseTarget(variant?.text || '');
   const n = Math.max(nTgt || last.length, 1);
@@ -127,13 +144,103 @@ export function mergeData(local, remote) {
   if (!remote) return local;
   if (!local) return remote;
   return {
+    ...remote, ...local, // ukendte felter bevares, så en ældre app-version ikke sletter nye data
     schemaVersion: 1,
     cycle: newer(local.cycle, remote.cycle),
     program: newer(local.program, remote.program),
     targets: mergeList(local.targets, remote.targets),
     sessions: mergeList(local.sessions, remote.sessions),
     activities: mergeList(local.activities, remote.activities),
+    library: mergeList(local.library, remote.library),
   };
+}
+
+// ---------- Øvelsesbibliotek ----------
+// data.library = én post pr. øvelse (styrke, mobilitet, skulder) med link, teknik og standarddosis.
+// Navnet binder: programmets øvelser, pauseøvelser og opvarmning med samme navn hører til samme post.
+// Programmet beholder sin egen kopi af teksterne, så pas virker alene (offline, AI-skills, ældre app).
+export const normName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+export const KINDS = { styrke: 'Styrke', mobilitet: 'Mobilitet', skulder: 'Skulder' };
+export const isMob = (x) => !!x?.kind && x.kind !== 'styrke';
+const TXT = ['video', 'steps', 'focus', 'why', 'whyEx', 'src'];
+const slug = (s) => normName(s).replace(/æ/g, 'ae').replace(/ø/g, 'oe').replace(/å/g, 'aa').normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
+export const libItems = (d) => (d.library || []).filter(x => !x.deleted);
+export const libFind = (d, name) => libItems(d).find(x => normName(x.name) === normName(name)) || null;
+// "2×8/side" bruges som den er; "60 sek" bliver "1 × 60 sek", så antal sæt altid kan læses.
+export const normDose = (t) => { const s = String(t || '').trim(); return /\d\s*[×x]\s*\d/i.test(s) ? s : /\d/.test(s) ? `1 × ${s}` : '2 × 8'; };
+
+export function libNew(d, f) {
+  const base = 'lib-' + slug(f.name), mob = isMob(f);
+  return {
+    id: (d.library || []).some(x => x.id === base) ? `${base}-${uid()}` : base, name: f.name.trim(), kind: f.kind || 'styrke',
+    ...Object.fromEntries(TXT.map(k => [k, f[k] || ''])),
+    ...(mob ? { dose: normDose(f.dose) } : { std: f.std || '3 × 8-10', hyp: f.hyp || '3 × 10-12', deload: f.deload || '2 × 8 @ RPE 6' }),
+    restSec: f.restSec ?? (mob ? 0 : 90), updatedAt: now(),
+  };
+}
+// Alle steder en øvelse bruges
+export function libUses(d, name) {
+  const n = normName(name), out = [];
+  for (const p of d.program.passes) {
+    for (const w of p.warmup || []) if (normName(w.step) === n) out.push({ as: 'opvarmning', pass: p, o: w });
+    for (const e of p.exercises) {
+      if (normName(e.name) === n) out.push({ as: 'øvelse', pass: p, ex: e, o: e });
+      if (e.pause && normName(e.pause.name) === n) out.push({ as: 'pause', pass: p, ex: e, o: e.pause });
+    }
+  }
+  return out;
+}
+// Fylder biblioteket op fra programmet og henter tekster, som en AI har rettet direkte i programmet. true = noget blev ændret.
+export function ensureLibrary(d) {
+  d.library ||= [];
+  const seen = new Set(), fresh = new Map(); let changed = false;
+  const take = (f) => {
+    const n = normName(f.name); if (!n) return;
+    if (seen.has(n)) { const it = fresh.get(n); if (it?.dose && f.dose && !/\d/.test(it.raw) && /\d/.test(f.dose)) { it.dose = normDose(f.dose); it.raw = f.dose; } return; }
+    seen.add(n);
+    const it = libFind(d, f.name);
+    if (!it) {
+      const old = d.library.find(x => x.deleted && normName(x.name) === n);
+      if (old) { delete old.deleted; old.updatedAt = now(); }
+      else { const x = libNew(d, f); if (x.dose) x.raw = f.dose || ''; d.library.push(x); fresh.set(n, x); }
+      changed = true; return;
+    }
+    const diff = TXT.filter(k => f[k] && f[k] !== it[k]);
+    if (diff.length) { diff.forEach(k => { it[k] = f[k]; }); it.updatedAt = now(); changed = true; }
+  };
+  const all = d.program.passes.flatMap(p => p.exercises);
+  for (const e of all) take({ ...e, std: e.variants?.std?.text, hyp: e.variants?.hyp?.text, deload: e.variants?.deload?.text, dose: e.variants?.std?.text });
+  for (const e of all) if (e.pause?.name) take({ name: e.pause.name, kind: e.pause.kind || 'mobilitet', video: e.pause.link, steps: e.pause.steps, why: e.pause.why, dose: e.pause.dose });
+  for (const x of fresh.values()) delete x.raw;
+  return changed;
+}
+// Ret en post. Kun det, der faktisk blev ændret, skrives ud i passene. Dosis er en standard og ændrer ikke eksisterende pas.
+export function libUpdate(d, item, f) {
+  const uses = libUses(d, item.name), ch = ['name', 'kind', ...TXT].filter(k => f[k] !== undefined && f[k] !== (item[k] ?? ''));
+  for (const u of uses) for (const k of ch) {
+    if (u.as === 'opvarmning') { if (k === 'name') u.o.step = f.name; }
+    else if (u.as === 'pause') { if (k === 'name') u.o.name = f.name; else if (k === 'video') u.o.link = f.video; else if (k === 'steps' || k === 'why') u.o[k] = f[k]; else if (k === 'kind' && f.kind !== 'styrke') u.o.kind = f.kind; }
+    else u.o[k] = f[k];
+  }
+  Object.assign(item, f, { updatedAt: now() });
+  if (isMob(item)) item.dose = normDose(item.dose);
+  return uses.length && ch.length > 0;
+}
+export function exFromLib(item, passId) {
+  const mob = isMob(item), v = (t) => ({ text: t }), dose = mob ? normDose(item.dose) : '';
+  return {
+    id: `${passId}-${uid()}`, name: item.name, group: '', restSec: +item.restSec || 0, ...(mob ? { kind: item.kind } : {}),
+    ...Object.fromEntries(TXT.map(k => [k, item[k] || ''])),
+    variants: mob ? { std: v(dose), hyp: v(dose), deload: v(dose) } : { std: v(item.std), hyp: v(item.hyp), deload: v(item.deload) }, pause: null,
+  };
+}
+export const pauseFromLib = (item, dose) => ({ name: item.name, dose: dose || item.dose || '2×8', link: item.video || '', kind: item.kind === 'skulder' ? 'skulder' : 'mobilitet', steps: item.steps || '', why: item.why || '', when: 'mellem' });
+// Flere på én gang: én pr. linje, "navn | link | dosis" (link og dosis i vilkårlig rækkefølge, begge valgfri).
+export function parseBulk(text) {
+  return String(text || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const video = l.match(/https?:\/\/[^\s|]+/)?.[0] || '', parts = l.replace(video, '|').split('|').map(x => x.trim().replace(/^[-–:,;]+|[-–:,;]+$/g, '').trim()).filter(Boolean);
+    return { name: parts[0] || '', video, dose: parts[1] || '' };
+  });
 }
 
 // ---------- CSV til analyse (AI/regneark). Bruges af appen ved synk og af export-csv.mjs ----------
@@ -177,6 +284,8 @@ export function toProgramMd(d) {
     });
     L.push('');
   }
+  const lib = libItems(d).sort((a, b) => a.name.localeCompare(b.name, 'da'));
+  if (lib.length) L.push('## Øvelsesbibliotek', '| Øvelse | Type | Standard | Link |', '|---|---|---|---|', ...lib.map(x => `| ${x.name} | ${KINDS[x.kind] || x.kind} | ${x.dose || x.std || ''} | ${x.video || ''} |`), '');
   return L.join('\n');
 }
 

@@ -8,7 +8,7 @@ export const empty = () => ({
   schemaVersion: 1,
   cycle: { startDate: new Date().toISOString().slice(0, 10), length: 8, deloadWeek: 8, block: 'std', weekOverride: null, updatedAt: '' },
   program: { passes: [], updatedAt: '' },
-  targets: [], sessions: [], activities: [],
+  targets: [], sessions: [], activities: [], library: [],
 });
 
 // Korrupt lager må ikke give hvid skærm: start tomt, og hent fra skyen ved næste synk.
@@ -57,7 +57,14 @@ async function gh(method, body, path = cfg.path) {
     return null;
   }
   if (!res.ok) throw new Error(`GitHub svarede ${res.status}. ${res.status === 401 ? 'Tokenet er ugyldigt eller udløbet.' : res.status === 409 ? 'Filen blev ændret samtidig. Prøv igen.' : res.status === 404 || res.status === 403 ? NO_ACCESS : ''}`);
-  return res.json();
+  const j = await res.json();
+  // GitHub sender tomt indhold for filer over 1 MB: hent dem råt, så synk også virker, når loggen vokser.
+  if (method === 'GET' && j.encoding === 'none') {
+    const raw = await fetch(url, { cache: 'no-store', headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/vnd.github.raw+json' } });
+    if (!raw.ok) throw new Error(`GitHub svarede ${raw.status}.`);
+    j.content = b64encode(await raw.text());
+  }
+  return j;
 }
 
 // Ernæring: privat fil ernaering.json (skrives kun af AI-skillen, appen læser). Kopi i localStorage, hentes højst hver 6. time.
@@ -94,7 +101,7 @@ function countOf(d) {
 function verified(local, remote) {
   if (!remote) return false;
   const ok = (a, b) => a.every(x => { const y = b.find(z => z.id === x.id); return y && (y.updatedAt || '') >= (x.updatedAt || ''); });
-  return ok(local.sessions, remote.sessions) && ok(local.activities, remote.activities) && ok(local.targets, remote.targets)
+  return ok(local.sessions, remote.sessions) && ok(local.activities, remote.activities) && ok(local.targets, remote.targets) && ok(local.library || [], remote.library || [])
     && (remote.program.updatedAt || '') >= (local.program.updatedAt || '');
 }
 

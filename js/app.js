@@ -51,7 +51,7 @@ const beep = async () => { try { if (!audioCtx) return; if (audioCtx.state !== '
 // ---------------- Router ----------------
 const routes = {
   '': home, opvarmning: warmup, pas: session, historik: history, aktivitet: activity,
-  program: programView, indstillinger: settings, mere: moreView, faerdig: doneView, ernaering: ernaeringView,
+  program: programView, indstillinger: settings, mere: moreView, bibliotek: library, faerdig: doneView, ernaering: ernaeringView,
 };
 // Brugeren er i gang med at skrive eller har en dialog åben: tegn ikke hele siden om (tekst og tastatur ville forsvinde).
 const busy = () => document.activeElement?.matches?.('input,textarea,select') || !!app.querySelector('dialog[open]');
@@ -65,11 +65,15 @@ function render() {
   // Samme side tegnes om: husk åbne kort og scroll-position, så intet hopper.
   const sig = (d) => d.className + '|' + (d.querySelector('summary')?.textContent.trim().slice(0, 40) || '');
   const keepOpen = newPage ? [] : [...app.querySelectorAll('details[open]')].map(sig), y = window.scrollY;
-  (routes[name] || home)(...args);
+  // En fejl i én visning må ikke give hvid skærm midt i et pas.
+  try { (routes[name] || home)(...args); } catch (e) {
+    console.error(e);
+    app.innerHTML = `<section class="pad"><h1 class="display">Siden kunne ikke vises</h1><p class="muted">Dine data er gemt på telefonen. Fejl: ${esc(e.message)}</p><a class="btn primary wide" href="${name ? '#/' : '#/program'}">${name ? 'Til forsiden' : 'Til programmet'}</a></section>`;
+  }
   if (!newPage) { app.querySelectorAll('details').forEach(d => { if (keepOpen.includes(sig(d))) d.open = true; }); window.scrollTo(0, y); }
   document.body.dataset.view = name || 'home';
   if (name === 'pas') wake(); else unwake();
-  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === ({ program: 'mere', indstillinger: 'mere', opvarmning: '', faerdig: '', pas: '' }[name] ?? (name || ''))));
+  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === ({ program: 'mere', bibliotek: 'mere', indstillinger: 'mere', opvarmning: '', faerdig: '', pas: '' }[name] ?? (name || ''))));
   if (newPage) window.scrollTo(0, 0);
 }
 const go =(h) => { if (location.hash === h) render(); else location.hash = h; };
@@ -90,13 +94,13 @@ function doneView(id) {
   const nSets = s.entries.reduce((n, e) => n + e.sets.length, 0), vol = Math.round(s.entries.reduce((n, e) => n + e.sets.reduce((m, x) => m + (+x.kg || 0) * (+x.reps || 0), 0), 0));
   const mob = s.entries.reduce((n, e) => n + (e.mobDone || 0), 0);
   const mins = s.startedAt && s.finishedAt ? Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) : null;
-  const prs = s.entries.map(e => { const prior = L.historyFor(data, e.exerciseId, s.id).reduce((m, h) => Math.max(m, ...h.entry.sets.map(x => L.e1rm(x.kg, x.reps))), 0); const now = e.sets.reduce((m, x) => Math.max(m, L.e1rm(x.kg, x.reps)), 0); return prior > 0 && now > prior ? e.name : null; }).filter(Boolean);
+  const prs = s.entries.map(e => { const prior = L.historyFor(data, e.swappedFrom ? null : e.exerciseId, s.id, e.name).reduce((m, h) => Math.max(m, ...h.entry.sets.map(x => L.e1rm(x.kg, x.reps))), 0); const now = e.sets.reduce((m, x) => Math.max(m, L.e1rm(x.kg, x.reps)), 0); return prior > 0 && now > prior ? e.name : null; }).filter(Boolean);
   const wk = sessionStorage.getItem('traening.wk');
   app.innerHTML = `<section class="pad fin"><div class="fin-ic">${icon('check')}</div><h1 class="display">${esc(p?.name || 'Pas')} er gemt</h1>
     ${wk ? `<p class="fin-wk">Uge ${wk} er færdig. Næste uge er klar.</p>` : ''}
     <div class="stats two"><div><small>Sæt</small><b>${nSets}</b></div><div><small>Samlet løftet</small><b>${vol} kg</b></div><div><small>Tid</small><b>${mins ? mins + ' min' : '–'}</b></div><div><small>Mobilitet</small><b>${mob ? mob + ' sæt' : '–'}</b></div></div>
     ${prs.length ? `<h2 class="h2">Nye rekorder</h2><div class="hcards">${prs.map(n => `<div class="hcard slim"><div class="hc-top"><b>${esc(n)}</b><span class="pill up">PR</span></div></div>`).join('')}</div>` : ''}
-    ${(() => { const aw = absWeek(), nx = data.program.passes.find(q => !data.sessions.some(x => x.passId === q.id && x.status === 'done' && !x.deleted && !x.imported && x.weekNo === aw));
+    ${(() => { const aw = absWeek(), nx = L.weekPasses(data).find(q => !data.sessions.some(x => x.passId === q.id && x.status === 'done' && !x.deleted && !x.imported && x.weekNo === aw));
       return nx ? `<p class="fin-next">Næste pas: <b>${esc(nx.id)} ${esc(nx.name)}</b></p>` : ''; })()}
     <div class="syncline">${syncChip()}</div>
     <a class="btn primary wide" href="#/">Tilbage til forsiden</a>
@@ -107,7 +111,8 @@ function doneView(id) {
 function moreView() {
   app.innerHTML = `<section class="pad"><h1 class="display">Mere</h1>
     <div class="menu">
-      <a class="mi" href="#/program"><span class="mi-ic">${icon('list')}</span><span class="mi-main"><b>Program</b><small>Ret pas, øvelser og pauseøvelser</small></span><span class="mi-go">${icon('chev')}</span></a>
+      <a class="mi" href="#/program"><span class="mi-ic">${icon('list')}</span><span class="mi-main"><b>Program</b><small>Byg og ret dine pas</small></span><span class="mi-go">${icon('chev')}</span></a>
+      <a class="mi" href="#/bibliotek"><span class="mi-ic">${icon('video')}</span><span class="mi-main"><b>Øvelser</b><small>Styrke og mobilitet med video-links</small></span><span class="mi-go">${icon('chev')}</span></a>
       <a class="mi" href="#/indstillinger"><span class="mi-ic">${icon('gear')}</span><span class="mi-main"><b>Indstillinger</b><small>Uge, blok og synkronisering</small></span><span class="mi-go">${icon('chev')}</span></a>
     </div>
   </section>`;
@@ -150,7 +155,7 @@ acts.trang = () => { const sec = $('#mindsec'), first = $('#mind0'); if (sec) se
 // ---------------- Hjem ----------------
 function heroInfo(p) {
   if (!p) return '';
-  const sec = p.exercises.reduce((n, e) => { const t = L.parseTarget((e.variants?.[block()] || e.variants?.std || {}).text || ''); return n + (t.sets || 3) * ((e.restSec || 90) + 40); }, 0);
+  const sec = p.exercises.reduce((n, e) => { const t = L.parseTarget((e.variants?.[block()] || e.variants?.std || {}).text || ''); return n + (t.sets || 3) * ((e.restSec ?? 90) + 40); }, 0);
   const mins = Math.max(10, Math.round(sec / 300) * 5);
   const names = p.exercises.slice(0, 3).map(e => esc(e.name)).join(', ');
   return `<p class="est"><b>${p.exercises.length} øvelser</b> · ca. ${mins} min</p><p class="peekline">${names}${p.exercises.length > 3 ? ` og ${p.exercises.length - 3} mere` : ''}</p>`;
@@ -164,10 +169,10 @@ function home() {
   const startedThisWeek = data.sessions.some(s => !s.deleted && !s.imported && s.weekNo === aw);
   const prevDone = aw > 1 && !startedThisWeek && data.sessions.some(s => !s.deleted && !s.imported && s.weekNo === aw - 1);
   const lastAct = data.activities.filter(x => !x.deleted).sort((x, y) => y.date.localeCompare(x.date))[0];
-  const passes = data.program.passes;
+  const passes = L.weekPasses(data), mobs = data.program.passes.filter(p => L.isMobPass(p) && p.exercises.length);
   const undone = passes.filter(p => !doneIn(p.id));
-  const allDone = !a && undone.length === 0;
-  const hero = a ? passById(a.passId) : undone[0];
+  const hero = (a && passById(a.passId)) || undone[0];
+  const allDone = !hero;
   const rowsOf = allDone ? passes : passes.filter(p => p !== hero);
   const dl = data.cycle.deloadWeek || 8;
   // Sidste gang et pas blev gennemført (alle uger), og om et pas i gang er glemt fra en tidligere dag.
@@ -190,12 +195,13 @@ function home() {
     <h3 class="h3">${allDone ? 'Vælg et pas til ekstra træning' : 'Vælg selv et andet pas'}<span class="cnt">${passes.length - undone.length} af ${passes.length} færdige</span></h3>
     <div class="rows">
       ${rowsOf.map(p => { const d = doneIn(p.id); return `<button class="rw ${d ? 'ok' : ''}" data-act="start" data-pass="${p.id}"><span class="ltr">${esc(p.id)}</span><span class="rw-main"><b>${esc(p.name)}</b><small>${d ? `Gennemført ${fmtDate(d.date)}` : `${p.exercises.length} øvelser${lastDone(p.id) ? ` · sidst ${fmtDate(lastDone(p.id))}` : ''}`}</small></span>${d ? `<span class="okmark">${icon('check')}</span>` : icon('chev')}</button>`; }).join('')}
+      ${mobs.filter(p => p !== hero).map(p => `<button class="rw" data-act="start" data-pass="${p.id}"><span class="ltr mob">${icon('move')}</span><span class="rw-main"><b>${esc(p.name)}</b><small>Mobilitet, ${p.exercises.length} øvelser${lastDone(p.id) ? `, sidst ${fmtDate(lastDone(p.id))}` : ''}</small></span>${icon('chev')}</button>`).join('')}
       <a class="rw" href="#/aktivitet"><span class="ltr act">${icon('pulse')}</span><span class="rw-main"><b>${lastAct ? esc(lastAct.type) : 'Registrér aktivitet'}</b><small>${lastAct ? fmtDate(lastAct.date) + (lastAct.minutes ? `, ${lastAct.minutes} min` : '') : 'Løb, fodbold, gåtur'}</small></span>${icon('chev')}</a>
     </div>
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v24';
+const APP_VERSION = 'v25';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;
@@ -245,6 +251,7 @@ acts.sync = async () => {
 // Tryk på et pas = start det med det samme. Er et andet pas i gang, kan det kasseres (forkert valg).
 acts.start = ({ pass }) => {
   const p = passById(pass), a = active();
+  if (!p?.exercises.length) { toast('Læg øvelser i passet først', true); return go(`#/program/${pass}`); }
   if (a && a.passId === pass) return go('#/pas');
   if (a && !discard(a, `Du har pas ${a.passId} i gang. Skift til ${p.name}?`)) return;
   const s = {
@@ -276,7 +283,7 @@ function warmup() {
     <div class="wu-bar"><i style="width:${list.length ? Math.round(n / list.length * 100) : 0}%"></i></div>
     <ol class="checklist wu">${list.map((w, i) => `
       <li><button class="check ${s.warmupDone[i] ? 'done' : ''}" data-act="wu" data-i="${i}" aria-pressed="${!!s.warmupDone[i]}">
-        <span class="box">${s.warmupDone[i] ? icon('check') : ''}</span><span><b>${esc(w.step)}</b><small>${esc(w.dose)}</small></span></button></li>`).join('')}
+        <span class="box">${s.warmupDone[i] ? icon('check') : ''}</span><span><b>${esc(w.step)}</b><small>${esc(w.dose)}</small></span></button>${videoCard(L.libFind(data, w.step)?.video, true)}</li>`).join('')}
     </ol>
     <button class="btn primary wide" data-act="wuStart">${n === list.length ? 'Start første øvelse' : 'Start øvelserne'}</button>
     <button class="btn ghost wide" data-act="wuSkip">Spring opvarmning over</button>
@@ -289,7 +296,7 @@ acts.wuSkip = () => { const s = active(); if (!s.warmupDone.some(Boolean)) { s.w
 
 // ---------------- Session (én øvelse ad gangen) ----------------
 let pzKeepOpen = false, focusNext = true;
-const ytId = (u) => String(u || '').match(/(?:youtu\.be\/|[?&]v=|embed\/|shorts\/)([\w-]{11})/)?.[1] || null;
+const ytId = (u) => String(u || '').match(/(?:youtu\.be\/|[?&]v=|embed\/|shorts\/|live\/)([\w-]{11})/)?.[1] || null;
 function videoCard(url, inner) {
   if (!url) return '';
   const id = ytId(url);
@@ -309,12 +316,16 @@ document.addEventListener('toggle', (e) => {
 function session() {
   const s = active(); if (!s) return go('#/');
   const p = passById(s.passId);
+  if (!p || !s.entries.length) { app.innerHTML = `<section class="pad"><h1 class="display">Passet har ingen øvelser</h1><p class="muted">${p ? 'Læg øvelser i passet, så dukker de op her.' : 'Passet er slettet fra programmet. Loggede sæt kan stadig gemmes.'}</p>${p ? `<a class="btn primary wide" href="#/program/${p.id}">Ret passet</a>` : '<button class="btn primary wide" data-act="finish">Afslut og gem</button>'}<button class="btn danger wide" data-act="cancel">Slet dette pas</button></section>`; return; }
   const idx = Math.min(s.cursor || 0, s.entries.length - 1);
   const entry = s.entries[idx];
   const ex = exById(entry.exerciseId) || { name: entry.name, variants: {}, restSec: 90 };
   const variant = ex.variants?.[s.block] || ex.variants?.std || { text: '' };
   const tgt = L.parseTarget(variant.text);
-  const hist = L.historyFor(data, entry.exerciseId, s.id);
+  const hist = L.historyFor(data, entry.swappedFrom ? null : entry.exerciseId, s.id, entry.name);
+  const mob = L.isMob(ex);
+  // Teknik og video følger den øvelse, der faktisk laves (også ved udskiftning til en øvelse fra biblioteket).
+  const gd = entry.swappedFrom ? (L.libFind(data, entry.name) || {}) : ex;
   const prev = hist[0]?.entry.sets || [];
   const target = data.targets.find(t => t.id === entry.exerciseId && !t.deleted);
   const sugg = L.suggestNext(hist, variant, s.block);
@@ -389,7 +400,7 @@ function session() {
 
   <section class="ex">
     <h1 class="ex-name">${code(entry) ? `<span class="code">${esc(code(entry))}</span>` : ''}${esc(entry.name)}</h1>
-    <div class="vars">${['std', 'hyp', 'deload'].map(k => ex.variants?.[k]?.text ? `<div class="v var ${(s.block === k) ? 'on' : ''}"><b>${{ std: 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}${pair && pair.first === ex && partner >= 0
+    <div class="vars">${(mob ? ['std'] : ['std', 'hyp', 'deload']).map(k => ex.variants?.[k]?.text ? `<div class="v var ${(s.block === k || mob) ? 'on' : ''}"><b>${{ std: mob ? 'Dosis' : 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}${pair && pair.first === ex && partner >= 0
       ? `<div class="v"><b>Pause</b><span>Direkte videre til ${esc(code(s.entries[partner]) || s.entries[partner].name)}</span></div>`
       : (() => { const k = pair && partner >= 0 ? pair.first.id : ex.id, std = ex.restSec || 0, today = s.restToday?.[k];
           return `<button type="button" class="v vbtn" data-act="openRest" aria-label="Ændr pause"><b>Pause${today != null && today !== std ? ' i dag' : ''}</b><span>${today != null ? fmtRest(today) : std ? fmtRest(std) : 'ingen'}${today != null && today !== std ? ` <small>(standard ${fmtRest(std)})</small>` : ''}</span></button>`; })()}</div>
@@ -414,6 +425,7 @@ function session() {
       ${Array.from({ length: nRows }, (_, i) => {
         const done = i < entry.sets.length, pv = prev[i];
         const nx = i === entry.sets.length;
+        if (mob) return `<div class="sr mobr ${done ? 'd' : ''} ${nx ? 'nx' : ''}"><span class="n">${i + 1}</span><b class="mob-d">${esc(variant.text.replace(/^\s*\d+\s*[×x]\s*/, ''))}</b><button class="ck" data-act="${done ? 'undo' : 'done'}" data-i="${i}" ${!done && !nx ? 'disabled' : ''} aria-label="${done ? 'Fortryd' : 'Udført'} sæt ${i + 1}">${icon('check')}</button></div>`;
         return `<div class="sr ${done ? 'd' : ''} ${nx ? 'nx' : ''}">
           <span class="n">${i + 1}</span>
           <div class="mid">
@@ -445,19 +457,19 @@ function session() {
       </div>
     </details>` : ''}
 
-    ${(ex.steps || ex.focus || ex.notes || ex.video) ? `<details class="gd how"><summary><span class="pz-ic">${icon('steps')}</span><span class="pz-main"><b>Sådan gør du</b><span>Teknik${ex.video ? ' og video' : ''}</span></span><span class="pz-open">${icon('chevd')}</span></summary>
-      <div class="pz-body">${ex.steps ? ulOf(ex.steps) : ''}${ex.focus ? `<h4>${icon('target')} Fokus</h4>${ulOf(ex.focus)}` : ''}${ex.notes ? `<h4>Noter</h4><p>${esc(ex.notes)}</p>` : ''}${videoCard(ex.video, true)}</div></details>` : ''}
-    ${(ex.whyEx || ex.why) ? `<details class="gd why"><summary><span class="pz-ic">${icon('spark')}</span><span class="pz-main"><b>Hvorfor den er i dit program</b><span>${ex.whyEx ? 'Øvelsen, sæt og reps, kilde' : 'Videnskaben bag'}</span></span><span class="pz-open">${icon('chevd')}</span></summary>
-      <div class="pz-body">${ex.whyEx
-        ? `<h4>${icon('target')} Hvorfor netop denne øvelse</h4><p>${esc(ex.whyEx)}</p>${ex.whyDose ? `<h4>${icon('reps')} Hvorfor ${esc(ex.variants?.std?.text || 'dette antal')}</h4><p>${esc(ex.whyDose)}</p>` : ''}${ex.restWhy ? `<h4>Hvorfor ${fmtRest(ex.restSec)} pause</h4><p>${esc(ex.restWhy)}</p>` : ''}${ex.src ? `<p class="src">${icon('book')} ${esc(ex.src)}</p>` : ''}`
-        : `<p>${esc(ex.why)}</p>`}</div></details>` : ''}
+    ${(gd.steps || gd.focus || ex.notes || gd.video) ? `<details class="gd how"><summary><span class="pz-ic">${icon('steps')}</span><span class="pz-main"><b>Sådan gør du</b><span>Teknik${gd.video ? ' og video' : ''}</span></span><span class="pz-open">${icon('chevd')}</span></summary>
+      <div class="pz-body">${gd.steps ? ulOf(gd.steps) : ''}${gd.focus ? `<h4>${icon('target')} Fokus</h4>${ulOf(gd.focus)}` : ''}${ex.notes ? `<h4>Noter</h4><p>${esc(ex.notes)}</p>` : ''}${videoCard(gd.video, true)}</div></details>` : ''}
+    ${(gd.whyEx || gd.why) ? `<details class="gd why"><summary><span class="pz-ic">${icon('spark')}</span><span class="pz-main"><b>Hvorfor den er i dit program</b><span>${gd.whyEx ? 'Øvelsen, sæt og reps, kilde' : 'Videnskaben bag'}</span></span><span class="pz-open">${icon('chevd')}</span></summary>
+      <div class="pz-body">${gd.whyEx
+        ? `<h4>${icon('target')} Hvorfor netop denne øvelse</h4><p>${esc(gd.whyEx)}</p>${ex.whyDose && gd === ex ? `<h4>${icon('reps')} Hvorfor ${esc(ex.variants?.std?.text || 'dette antal')}</h4><p>${esc(ex.whyDose)}</p>` : ''}${ex.restWhy && gd === ex ? `<h4>Hvorfor ${fmtRest(ex.restSec)} pause</h4><p>${esc(ex.restWhy)}</p>` : ''}${gd.src ? `<p class="src">${icon('book')} ${esc(gd.src)}</p>` : ''}`
+        : `<p>${esc(gd.why)}</p>`}</div></details>` : ''}
 
     <dialog class="sheet" id="more">
       <form method="dialog" class="sheet-in">
         <h2>${esc(entry.name)}</h2>
         
         <label class="field">Note til i dag<textarea id="exnote" rows="2" placeholder="Fx tungt i dag, ondt i skulderen">${esc(entry.note)}</textarea></label>
-        <label class="field">Lavede en anden øvelse<input id="swapname" autocorrect="off" spellcheck="false" autocapitalize="words" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Fx DB Bench Press"></label>
+        <label class="field">Lavede en anden øvelse<input id="swapname" list="libnames" autocorrect="off" spellcheck="false" autocapitalize="words" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Vælg eller skriv"></label><datalist id="libnames">${sortedLib().map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
         <label class="field">Hvorfor<input id="swapwhy" value="${esc(entry.swapNote)}" placeholder="Valgfrit"></label>
         <div class="sheet-actions">
           <button class="btn primary" data-act="saveMore" value="save">Gem</button>
@@ -535,16 +547,15 @@ document.addEventListener('visibilitychange', () => {
 
 const num = (v) => parseFloat(String(v ?? '').replace(',', '.'));
 acts.done = ({ i }) => {
-  const s = active(), entry = s.entries[s.cursor || 0];
+  const s = active(), entry = s.entries[s.cursor || 0], ex = exById(entry.exerciseId), mob = L.isMob(ex);
   const val = (f) => { const el = app.querySelector(`input[data-row="${i}"][data-f="${f}"]`); return el.value.trim() !== '' ? el.value : el.placeholder; };
-  const kgRaw = num(val('kg'));
+  const kgRaw = mob ? 0 : num(val('kg'));
   if (Number.isNaN(kgRaw)) return toast('Skriv kg (0 ved kropsvægt)', true);
   const kg = kgRaw || 0;
-  const reps = parseInt(val('reps'), 10);
+  const reps = mob ? L.parseTarget(ex.variants?.std?.text || '').repLo || 1 : parseInt(val('reps'), 10);
   if (!reps) return toast('Skriv antal reps', true);
   entry.sets.push({ kg, reps }); delete entry.draft?.[i]; entry.skipped = undefined; focusNext = true;
   upsert('sessions', s);
-  const ex = exById(entry.exerciseId);
   const pr = ex ? pairOf(passById(s.passId), ex) : null;
   const oEx = pr ? (pr.first === ex ? pr.second : pr.first) : null;
   const j = oEx ? s.entries.findIndex(e => e.exerciseId === oEx.id) : -1;
@@ -691,13 +702,13 @@ const setPills = (sets, max = 99) => sets.slice(0, max).map(x => `<span>${x.kg ?
 function history(exId) {
   if (exId) return historyDetail(exId);
   const done = data.sessions.filter(s => s.status === 'done' && !s.deleted);
-  const wk = absWeek(), doneWk = done.filter(s => s.weekNo === wk && !s.imported);
+  const wk = absWeek(), doneWk = done.filter(s => s.weekNo === wk && !s.imported && !L.isMobPass(passById(s.passId)));
   const setsWk = doneWk.reduce((n, s) => n + s.entries.reduce((m, e) => m + e.sets.length, 0), 0);
   const volWk = Math.round(doneWk.reduce((n, s) => n + s.entries.reduce((m, e) => m + volOf(e.sets), 0), 0));
   const mon = new Date(L.today() + 'T00:00:00'); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
   const actWk = data.activities.filter(x => !x.deleted && x.date >= mon.toLocaleDateString('sv-SE')).length;
-  const nP = data.program.passes.length || 4;
-  const weeks = Array.from({ length: 8 }, (_, i) => wk - 7 + i).filter(w => w >= 1).map(w => ({ w, n: done.filter(s => s.weekNo === w && !s.imported).length }));
+  const nP = L.weekPasses(data).length || 4, isWk = (s) => !s.imported && !L.isMobPass(passById(s.passId));
+  const weeks = Array.from({ length: 8 }, (_, i) => wk - 7 + i).filter(w => w >= 1).map(w => ({ w, n: done.filter(s => s.weekNo === w && isWk(s)).length }));
   const strip = `<div class="hweeks" aria-label="Gennemførte pas de seneste uger">${weeks.map(({ w, n }) => `<div class="${w === wk ? 'now' : ''}"><i style="height:${Math.min(100, Math.round(n / nP * 100))}%"></i><small>U${L.weekInCycle(w, data.cycle.length)}</small></div>`).join('')}</div>`;
   const exTab = data.program.passes.map(p => {
     const cards = p.exercises.map(e => {
@@ -884,115 +895,242 @@ function activity() {
 acts.delact = ({ id }) => { const a = data.activities.find(x => x.id === id); if (confirm(`Slet ${a.type}?`)) { a.deleted = true; upsert('activities', a); editAct = null; render(); } };
 
 // ---------------- Program-editor ----------------
-const saveProgram = () => { touch(data.program); save(); autoSync(); };
+const saveProgram = (libOnly = false) => { if (!libOnly) { touch(data.program); syncActive(); } save(); autoSync(); };
+// Rettes et pas, mens det er i gang, følger det igangværende pas med. Øvelser med loggede sæt eller note forsvinder aldrig.
+function syncActive() {
+  const s = active(), p = s && passById(s.passId); if (!p) return;
+  const cur = s.entries[s.cursor || 0]?.exerciseId, old = new Map(s.entries.map(e => [e.exerciseId, e]));
+  const list = p.exercises.map(x => { const e = old.get(x.id); old.delete(x.id); if (e && !e.swappedFrom) e.name = x.name; return e || { exerciseId: x.id, name: x.name, sets: [], pauseDone: [], note: '' }; });
+  s.entries = [...list, ...[...old.values()].filter(e => e.sets.length || e.note)];
+  s.cursor = Math.max(0, s.entries.findIndex(e => e.exerciseId === cur)); touch(s);
+}
 function programView(passId, exId) {
-  if (passId === 'pauser') return exId ? pauseEditor(exId) : pauseBank();
+  if (passId === 'pauser') { libKind = 'mobilitet'; return go('#/bibliotek'); }
+  ensureLib();
   if (passId && exId) return exerciseEditor(passId, exId);
   if (passId) return passEditor(passId);
   if (!data.program.passes.length) return onboarding();
   const ps = data.program.passes;
   app.innerHTML = `<section class="pad"><h1 class="display">Program</h1>
-    <p class="muted">Ret passene, øvelserne og pauseøvelserne. Alt gemmes og synkes automatisk.</p>
-    <div class="passes">${ps.map((p, i) => `<div class="pass-row"><a class="pass" href="#/program/${p.id}"><span class="letter">${esc(p.id)}</span>
-      <span><b>${esc(p.name)}</b><small>${p.exercises.length} øvelser</small></span></a>
+    <p class="muted">Byg dine pas af øvelser fra biblioteket. Alt gemmes og synkes automatisk.</p>
+    <a class="mi libcta" href="#/bibliotek"><span class="mi-ic">${icon('video')}</span><span class="mi-main"><b>Øvelser</b><small>${L.libItems(data).length} med link og teknik, sat op ét sted</small></span><span class="mi-go">${icon('chev')}</span></a>
+    <div class="passes">${ps.map((p, i) => `<div class="pass-row"><a class="pass" href="#/program/${p.id}"><span class="letter">${L.isMobPass(p) ? icon('move') : esc(p.id)}</span>
+      <span><b>${esc(p.name)}</b><small>${L.isMobPass(p) ? 'Mobilitet, ' : ''}${p.exercises.length} øvelser</small></span></a>
       <span class="ctl"><button data-act="mvpass" data-i="${i}" data-d="-1" aria-label="Flyt pas op">↑</button><button data-act="mvpass" data-i="${i}" data-d="1" aria-label="Flyt pas ned">↓</button></span></div>`).join('')}</div>
-    <button class="btn wide" data-act="addpass">Tilføj nyt pas</button>
-    <a class="btn wide" href="#/program/pauser">Pauseøvelser, ret ét sted</a>
+    <button class="btn wide" data-act="addpass">${icon('plus')} Nyt træningspas</button>
+    <button class="btn wide" data-act="addpass" data-type="mobilitet">${icon('plus')} Nyt mobilitetsprogram</button>
     <a class="btn wide" href="#/indstillinger">Uge, blok og synk</a></section>`;
 }
 acts.mvpass = ({ i, d }) => { const ps = data.program.passes, a = +i, b = a + +d; if (b < 0 || b >= ps.length) return; [ps[a], ps[b]] = [ps[b], ps[a]]; saveProgram(); render(); };
 acts.copypass = ({ p }) => {
-  const src = passById(p), letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(l => !passById(l));
-  if (!letters.length) return toast('Ikke flere pasbogstaver', true);
-  const id = letters[0], copy = structuredClone(src), map = {};
+  const src = passById(p), id = freeLetter();
+  if (!id) return toast('Ikke flere pasbogstaver', true);
+  const copy = structuredClone(src), map = {};
   copy.id = id; copy.name = `${src.name} (kopi)`;
   copy.exercises.forEach(e => { const n = `${id}-${L.uid()}`; map[e.id] = n; e.id = n; delete e.replaced; });
   copy.exercises.forEach(e => { if (e.ssWith) e.ssWith = map[e.ssWith]; });
   data.program.passes.push(copy); saveProgram(); toast('Pas kopieret'); go(`#/program/${id}`);
 };
-// Pauseøvelser samlet: ret navn, link, trin og formål ét sted, så det gælder alle øvelser der bruger den.
-const pauseBankMap = () => {
-  const m = new Map();
-  for (const q of data.program.passes) for (const e of q.exercises) if (e.pause?.name) {
-    if (!m.has(e.pause.name)) m.set(e.pause.name, { pz: e.pause, uses: [] });
-    m.get(e.pause.name).uses.push(`${e.name} (${q.name})`);
-  }
-  return m;
-};
-function pauseBank() {
-  const m = pauseBankMap();
-  app.innerHTML = `<section class="pad"><a class="crumb" href="#/program">Program</a><h1 class="display">Pauseøvelser</h1>
-    <p class="muted">Ret en pauseøvelse her, så gælder det alle øvelser der bruger den. Dosis rettes pr. øvelse.</p>
-    <div class="passes">${[...m].map(([name, v]) => `<a class="pass" href="#/program/pauser/${encodeURIComponent(name)}"><span class="letter">${icon(v.pz.kind === 'skulder' ? 'shield' : 'move')}</span>
-      <span><b>${esc(name)}</b><small>${v.uses.length} øvelser${v.pz.steps ? '' : ', mangler trin'}</small></span></a>`).join('')}</div></section>`;
+// ---------------- Øvelsesbibliotek ----------------
+// Én post pr. øvelse. Rettes den her, slår det igennem i alle pas, der bruger den.
+let libKind = 'alle', libQ = '', addedNow = new Set();
+const ensureLib = () => { if (L.ensureLibrary(data)) save(); };
+const libById = (id) => (data.library || []).find(x => x.id === id && !x.deleted);
+const thumb = (x) => { const id = ytId(x.video); return `<span class="th">${icon(x.kind === 'skulder' ? 'shield' : x.kind === 'mobilitet' ? 'move' : 'list')}${id ? `<img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" alt="" loading="lazy" onload="if(this.naturalWidth<200)this.remove()" onerror="this.remove()">` : ''}</span>`; };
+const doseOf = (x) => (L.isMob(x) ? x.dose : x.std) || '';
+const usedIn = (x) => [...new Set(L.libUses(data, x.name).map(u => u.pass.id))];
+const sortedLib = () => L.libItems(data).sort((a, b) => a.name.localeCompare(b.name, 'da'));
+const kindSeg = (cur) => `<div class="seg kinds" role="group" aria-label="Type">${[['alle', 'Alle'], ...Object.entries(L.KINDS)].map(([k, t]) => `<button type="button" class="${cur === k ? 'on' : ''}" data-act="libKind" data-k="${k}" aria-pressed="${cur === k}">${t}</button>`).join('')}</div>`;
+// Søgning og type filtrerer rækkerne på stedet, så tastaturet bliver oppe.
+function filterLib() {
+  let n = 0;
+  app.querySelectorAll('[data-lib]').forEach(r => { r.hidden = !((libKind === 'alle' || r.dataset.kind === libKind) && L.normName(libQ).split(' ').every(w => r.dataset.lib.includes(w))); if (!r.hidden) n++; });
+  const e = $('#libempty'); if (e) e.hidden = n > 0;
 }
-function pauseEditor(name) {
-  const v = pauseBankMap().get(name); if (!v) return go('#/program/pauser');
-  const z = v.pz;
-  app.innerHTML = `<section class="pad"><a class="crumb" href="#/program/pauser">Pauseøvelser</a><h1 class="display">${esc(name)}</h1>
-    <p class="muted">Bruges mellem sæt på: ${v.uses.map(esc).join(', ')}</p>
-    <form id="zf" class="form">
-      <label>Navn<input name="name" value="${esc(name)}" required></label>
-      <label>Video-link<input name="link" value="${esc(z.link)}"></label>
-      <label>Udførelse (trin)<textarea name="steps" rows="3">${esc(z.steps)}</textarea></label>
-      <label>Formål og kilde<textarea name="why" rows="3">${esc(z.why)}</textarea></label>
-      <label>Type<select name="kind"><option value="mobilitet">Mobilitet</option><option value="skulder" ${z.kind === 'skulder' ? 'selected' : ''}>Skulder-genoptræning</option></select></label>
-      <button class="btn primary wide">Gem til alle</button>
-    </form>
-    <button class="btn danger wide" data-act="rmpause" data-n="${esc(name)}">Fjern fra alle øvelser</button></section>`;
-  $('#zf').addEventListener('submit', (ev) => {
-    ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target));
-    for (const q of data.program.passes) for (const e of q.exercises) if (e.pause?.name === name) Object.assign(e.pause, { name: f.name.trim(), link: f.link.trim(), steps: f.steps.trim(), why: f.why.trim(), kind: f.kind });
-    saveProgram(); toast('Gemt til alle'); go('#/program/pauser');
+const bindLibSearch = () => { const q = $('#libq'); if (q) q.addEventListener('input', () => { libQ = q.value; filterLib(); }); filterLib(); };
+acts.libKind = ({ k }) => { libKind = k; app.querySelectorAll('.kinds button').forEach(b => { b.classList.toggle('on', b.dataset.k === k); b.setAttribute('aria-pressed', b.dataset.k === k); }); filterLib(); };
+const libAttrs = (x) => `data-lib="${esc(L.normName(x.name))}" data-kind="${x.kind}"`;
+
+function library(id, kind) {
+  ensureLib();
+  if (id === 'ny') return libEditor(null, kind);
+  if (id) { const x = libById(id); return x ? libEditor(x) : go('#/bibliotek'); }
+  const items = sortedLib(), noVid = items.filter(x => !x.video).length;
+  app.innerHTML = `<section class="pad"><a class="crumb" href="#/program">Program</a><h1 class="display">Øvelser</h1>
+    <p class="muted">Sæt link og teknik op én gang her. Ret en øvelse, og alle pas, der bruger den, følger med.</p>
+    <a class="btn primary wide" href="#/bibliotek/ny${libKind !== 'alle' ? '/' + libKind : ''}">${icon('plus')} Ny øvelse</a>
+    <input id="libq" class="search" type="search" placeholder="Søg i ${items.length} øvelser" aria-label="Søg øvelse" autocomplete="off" value="${esc(libQ)}">
+    ${kindSeg(libKind)}
+    <div class="libl">${items.map(x => { const u = usedIn(x); return `<a class="lib" ${libAttrs(x)} href="#/bibliotek/${esc(x.id)}">${thumb(x)}<span class="lib-m"><b>${esc(x.name)}</b><small>${esc(doseOf(x))}${u.length ? `, pas ${u.join(', ')}` : ''}</small>${x.dead ? '<small class="bad">Videoen findes ikke længere</small>' : !x.video ? '<small class="warn">Mangler link</small>' : ''}</span>${icon('chev')}</a>`; }).join('')}</div>
+    <p id="libempty" class="muted" hidden>Ingen øvelser matcher.</p>
+    <details class="edsec"><summary>Tilføj flere på én gang</summary>
+      <form id="bulk" class="form"><label>Én øvelse pr. linje <small>navn | link | dosis</small><textarea name="t" rows="5" placeholder="Pigeon stretch | https://youtu.be/… | 2×45 sek/side"></textarea></label>
+      <label>Type<select name="kind">${Object.entries(L.KINDS).map(([k, t]) => `<option value="${k}" ${k === (libKind === 'alle' ? 'mobilitet' : libKind) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <button class="btn primary wide">Tilføj</button></form></details>
+    <button class="btn wide" data-act="checkLinks">Tjek at alle videoer virker</button>
+    ${noVid ? `<p class="muted small">${noVid} øvelser mangler link.</p>` : ''}</section>`;
+  bindLibSearch();
+  $('#bulk').addEventListener('submit', (ev) => {
+    ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target)); let n = 0; const skip = [];
+    for (const r of L.parseBulk(f.t)) { if (!r.name || L.libFind(data, r.name)) { skip.push(r.name || r.video); continue; } data.library.push(L.libNew(data, { ...r, std: r.dose || undefined, kind: f.kind })); n++; }
+    if (!n) return toast(skip.length ? 'Findes allerede eller mangler navn' : 'Skriv mindst én linje', true);
+    save(); autoSync(); document.activeElement?.blur(); toast(`${n} tilføjet${skip.length ? `, ${skip.length} sprunget over (findes eller mangler navn)` : ''}`); render();
   });
 }
-acts.rmpause = ({ n }) => {
-  if (!confirm(`Fjern ${n} fra alle øvelser? Historikken bevares.`)) return;
-  for (const q of data.program.passes) for (const e of q.exercises) if (e.pause?.name === n) e.pause = null;
-  saveProgram(); go('#/program/pauser');
+// YouTubes åbne titelopslag: 200 = videoen findes, 404/400 = væk. Bruges til navneforslag og linktjek.
+async function ytInfo(url) {
+  try { const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + ytId(url))); return r.ok ? { ok: true, title: (await r.json()).title } : { ok: ![400, 404].includes(r.status) }; } catch { return null; }
+}
+acts.checkLinks = async (_, el) => {
+  const xs = sortedLib().filter(x => ytId(x.video)); let n = 0, dead = 0, unknown = 0, changed = false; el.disabled = true;
+  for (let i = 0; i < xs.length; i += 6) await Promise.all(xs.slice(i, i + 6).map(async x => {
+    const r = await ytInfo(x.video); el.textContent = `Tjekker ${++n} af ${xs.length}`;
+    if (!r) { unknown++; return; }
+    if (!r.ok) dead++;
+    if (!!x.dead !== !r.ok) { if (r.ok) delete x.dead; else x.dead = true; touch(x); changed = true; }
+  }));
+  if (changed) save();
+  toast(unknown ? `${unknown} kunne ikke tjekkes. Er du online?` : dead ? `${dead} videoer findes ikke længere` : 'Alle videoer virker', !!(unknown || dead));
+  if (location.hash === '#/bibliotek') render();
 };
+
+function libEditor(x, kind) {
+  const isNew = !x, back = sessionStorage.getItem('lib.to'), to = isNew && back ? JSON.parse(back) : null;
+  const z = x || { name: '', kind: L.KINDS[kind] ? kind : 'styrke', std: '3 × 8-10', hyp: '3 × 10-12', deload: '2 × 8 @ RPE 6', dose: '2×8/side' };
+  const uses = x ? L.libUses(data, x.name) : [];
+  app.innerHTML = `<section class="pad"><a class="crumb" href="${to ? '#/program/' + to.pass : '#/bibliotek'}">${to ? 'Tilbage til passet' : 'Øvelser'}</a>
+    <h1 class="display small">${isNew ? 'Ny øvelse' : esc(x.name)}</h1>
+    <form id="lf" class="form">
+      <label>YouTube-link<input name="video" type="url" inputmode="url" autocomplete="off" value="${esc(z.video)}" placeholder="Indsæt linket fra YouTube"></label>
+      <div id="lvid" class="lvid" role="status"></div>
+      <label>Navn<input name="name" value="${esc(z.name)}" required autocomplete="off"></label>
+      <label>Type<select name="kind">${Object.entries(L.KINDS).map(([k, t]) => `<option value="${k}" ${z.kind === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <div class="form" data-for="mob"><label>Standarddosis <small>fx 2×8/side eller 2×30 sek</small><input name="dose" value="${esc(z.dose || '2×8/side')}"></label></div>
+      <div class="form" data-for="st"><label>Standard sæt × reps<input name="std" value="${esc(z.std || '3 × 8-10')}"></label></div>
+      <label>Pause efter sæt<select name="restSec">${restOpts(z.restSec ?? (L.isMob(z) ? 0 : 90))}</select></label>
+      <label>Sådan gør du <small>én pointe pr. linje</small><textarea name="steps" rows="4">${esc(z.steps)}</textarea></label>
+      <details class="edsec"><summary>Mere: blokke, fokus, formål og kilde</summary>
+        <div class="form" data-for="st"><label>Hypertrofi-blok<input name="hyp" value="${esc(z.hyp || '3 × 10-12')}"></label><label>Deload<input name="deload" value="${esc(z.deload || '2 × 8 @ RPE 6')}"></label>
+        <label>Fokus<textarea name="focus" rows="2">${esc(z.focus)}</textarea></label><label>Hvorfor netop denne øvelse<textarea name="whyEx" rows="3">${esc(z.whyEx)}</textarea></label></div>
+        <label>Formål<textarea name="why" rows="3">${esc(z.why)}</textarea></label><label>Kilde<input name="src" value="${esc(z.src)}"></label></details>
+      <button class="btn primary wide">${to ? `Gem og læg i ${esc(passById(to.pass)?.name || 'passet')}` : 'Gem øvelse'}</button>
+    </form>
+    ${x ? `<h2 class="h2">Bruges i</h2>${uses.length ? `<div class="uses">${uses.map(u => `<a href="#/program/${u.pass.id}${u.ex ? '/' + u.ex.id : ''}"><b>${esc(u.pass.name)}</b><small>${u.as === 'pause' ? `Mellem sæt på ${esc(u.ex.name)}` : u.as === 'opvarmning' ? 'Opvarmning' : esc(u.ex.variants?.std?.text)}</small></a>`).join('')}</div>` : '<p class="muted">Ikke i noget pas endnu.</p>'}
+    <div class="moverow"><select id="addto" aria-label="Læg i pas"><option value="">Læg i pas…</option>${data.program.passes.map(q => `<option value="${q.id}">${esc(q.name)}</option>`).join('')}</select><button class="btn" data-act="libAddTo" data-id="${esc(x.id)}">Læg i</button></div>
+    <button class="btn danger wide" data-act="libDel" data-id="${esc(x.id)}">Slet øvelsen</button>` : ''}</section>`;
+  const f = $('#lf'), box = $('#lvid'); let auto = !z.name, seq = 0, dead = !!z.dead;
+  const kindUi = () => { const mob = f.kind.value !== 'styrke'; f.querySelectorAll('[data-for]').forEach(d => { d.hidden = (d.dataset.for === 'mob') !== mob; }); };
+  f.kind.addEventListener('change', () => { kindUi(); if (isNew) f.restSec.value = f.kind.value === 'styrke' ? 90 : 0; }); kindUi();
+  f.name.addEventListener('input', () => { auto = false; });
+  const vid = async () => {
+    const u = f.video.value.trim(), id = ytId(u), me = ++seq;
+    if (!u) { box.innerHTML = ''; dead = false; return; }
+    if (!id) { box.innerHTML = '<small>Ikke et YouTube-link. Det gemmes og åbnes i browseren.</small>'; dead = false; return; }
+    box.innerHTML = `${thumb({ video: u, kind: f.kind.value })}<small>Henter titel…</small>`;
+    const r = await ytInfo(u); if (me !== seq || !box.isConnected) return;
+    dead = !!r && !r.ok;
+    box.querySelector('small').textContent = !r ? 'Kunne ikke hente titlen (offline?). Linket kan stadig gemmes.' : dead ? 'Videoen findes ikke på YouTube. Tjek linket.' : r.title || 'Videoen virker';
+    box.querySelector('small').className = dead ? 'bad' : '';
+    if (r?.title && auto) f.name.value = r.title.replace(/^how to:?\s*/i, '').split(/\s[|–-]\s/)[0].slice(0, 60);
+  };
+  f.video.addEventListener('input', () => { clearTimeout(vid.t); vid.t = setTimeout(vid, 350); }); if (z.video) vid();
+  f.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const v = Object.fromEntries([...new FormData(f)].map(([k, t]) => [k, t.trim()])); v.restSec = +v.restSec || 0;
+    if (!v.name) return toast('Skriv et navn', true);
+    const same = L.libFind(data, v.name);
+    if (same && same !== x) return toast(`${same.name} findes allerede i biblioteket`, true);
+    if (v.kind === 'styrke') { delete v.dose; if (!/\d/.test(v.std)) return toast('Skriv sæt × reps, fx 3 × 8-10', true); } else { delete v.std; delete v.hyp; delete v.deload; }
+    let it = x;
+    if (isNew) { it = L.libNew(data, v); if (dead) it.dead = true; data.library.push(it); }
+    else { if (dead) it.dead = true; else delete it.dead; if (L.libUpdate(data, it, v)) touch(data.program); }
+    if (to) { sessionStorage.removeItem('lib.to'); addTo(to.pass, it, to.wu); }
+    saveProgram(!to && !uses.length); toast(to ? 'Gemt og lagt i passet' : uses.length ? `Gemt i ${uses.length} ${uses.length === 1 ? 'sted' : 'steder'}` : 'Øvelse gemt'); go(to ? '#/program/' + to.pass : '#/bibliotek');
+  });
+}
+function addTo(passId, it, wu) {
+  const p = passById(passId); if (!p) return;
+  if (wu) (p.warmup ||= []).push({ step: it.name, dose: doseOf(it) }); else p.exercises.push(L.exFromLib(it, p.id));
+}
+acts.libAddTo = ({ id }) => { const q = passById($('#addto').value), it = libById(id); if (!q) return toast('Vælg et pas først', true); addTo(q.id, it); saveProgram(); toast(`Lagt i ${q.name}`); render(); };
+acts.libDel = ({ id }) => {
+  const it = libById(id), u = L.libUses(data, it.name).filter(x => x.as !== 'opvarmning');
+  if (!confirm(`Slet ${it.name}?${u.length ? `\n\nDen fjernes også fra ${u.length} ${u.length === 1 ? 'sted' : 'steder'}: ${[...new Set(u.map(x => x.pass.name))].join(', ')}.` : ''}\n\nDin historik bevares.`)) return;
+  u.forEach(x => { if (x.as === 'pause') x.ex.pause = null; else dropEx(x.pass, x.ex); });
+  it.deleted = true; touch(it); saveProgram(!u.length); toast('Øvelse slettet'); go('#/bibliotek');
+};
+// Fjern en øvelse fra et pas (superset-koblinger ryddes, historik og bibliotek bevares).
+function dropEx(p, ex) { p.exercises = p.exercises.filter(x => x !== ex); p.exercises.forEach(x => { if (x.ssWith === ex.id) delete x.ssWith; }); }
+
+// Vælger: tryk øvelser ind og ud af et pas uden at forlade skuffen.
+let pickWu = false;
+const inPass = (p, x) => (pickWu ? (p.warmup || []).some(w => L.normName(w.step) === L.normName(x.name)) : p.exercises.some(e => L.normName(e.name) === L.normName(x.name)));
+const pickRow = (p, x) => { const on = inPass(p, x); return `<button type="button" class="lib ${on ? 'on' : ''}" ${libAttrs(x)} data-act="pick" data-p="${p.id}" data-id="${esc(x.id)}" aria-pressed="${on}">${thumb(x)}<span class="lib-m"><b>${esc(x.name)}</b><small>${esc(doseOf(x))}</small></span><span class="tg">${icon(on ? 'check' : 'plus')}</span></button>`; };
+acts.openPick = ({ p, wu }) => {
+  const q = passById(p), d = $('#pick'); pickWu = !!wu; addedNow = new Set(); libQ = ''; libKind = wu || L.isMobPass(q) ? 'mobilitet' : 'alle';
+  d.innerHTML = `<div class="sheet-in"><div class="pick-h"><h2>${wu ? 'Opvarmning til' : 'Øvelser i'} ${esc(q.name)}</h2><button type="button" class="btn small primary" data-act="closeSheets">Færdig</button></div>
+    <input id="libq" class="search" type="search" placeholder="Søg øvelse" aria-label="Søg øvelse" autocomplete="off">${kindSeg(libKind)}
+    <div class="libl scroll">${sortedLib().map(x => pickRow(q, x)).join('')}<p id="libempty" class="muted" hidden>Ingen øvelser matcher.</p></div>
+    <button type="button" class="btn wide" data-act="pickNew" data-p="${p}">${icon('plus')} Opret ny øvelse</button></div>`;
+  bindLibSearch(); d.showModal(); document.activeElement?.blur();
+  d.addEventListener('close', () => { if (location.hash === `#/program/${p}`) render(); }, { once: true });
+};
+acts.pick = ({ p, id }, el) => {
+  const q = passById(p), it = libById(id), n = L.normName(it.name);
+  if (inPass(q, it)) {
+    if (!addedNow.has(id) && !pickWu && !confirm(`Fjern ${it.name} fra ${q.name}? Sæt, reps og pause for øvelsen i dette pas forsvinder. Historikken bevares.`)) return;
+    if (pickWu) q.warmup = q.warmup.filter(w => L.normName(w.step) !== n); else q.exercises.filter(e => L.normName(e.name) === n).forEach(e => dropEx(q, e));
+  } else { addTo(p, it, pickWu); addedNow.add(id); }
+  saveProgram(); el.outerHTML = pickRow(q, it);
+};
+acts.pickNew = ({ p }) => { sessionStorage.setItem('lib.to', JSON.stringify({ pass: p, wu: pickWu })); const k = libKind === 'alle' ? 'styrke' : libKind; acts.closeSheets(); go('#/bibliotek/ny/' + k); };
+
 // Pas-siden: se hele passet, start det, og ret alt.
 function passEditor(passId) {
   const p = passById(passId); if (!p) return go('#/program');
-  const a = active(), b = block();
+  ensureLib();
+  const a = active(), b = block(), mobP = L.isMobPass(p), item = (n) => L.libFind(data, n) || { kind: 'mobilitet' };
+  const ctl = (act, i) => `<span class="ctl"><button data-act="${act}" data-p="${p.id}" data-i="${i}" data-d="-1" aria-label="Flyt op">↑</button><button data-act="${act}" data-p="${p.id}" data-i="${i}" data-d="1" aria-label="Flyt ned">↓</button><button class="rm" data-act="${act}Rm" data-p="${p.id}" data-i="${i}" aria-label="Fjern fra passet">${icon('x')}</button></span>`;
   app.innerHTML = `<section class="pad"><a class="crumb" href="#/program">Program</a>
-    <h1 class="display">Pas ${esc(p.id)}: ${esc(p.name)}</h1>
+    <h1 class="display">${esc(p.name)}</h1>
     ${p.focus ? `<p class="lead">${esc(p.focus)}</p>` : ''}
-    ${a ? `<a class="btn primary wide" href="#/pas">${a.passId === p.id ? 'Fortsæt passet' : `Pas ${esc(a.passId)} er i gang. Fortsæt det`}</a>`
-        : `<button class="btn primary wide" data-act="start" data-pass="${p.id}">Start pas ${esc(p.id)} nu</button>`}
-    <p class="muted">Uge ${week()}, ${BLOCK[b].toLowerCase()}. Tryk på en øvelse for at rette den.</p>
+    ${a ? `<a class="btn wide" href="#/pas">${a.passId === p.id ? 'Fortsæt passet' : `${esc(passById(a.passId)?.name || 'Et pas')} er i gang. Fortsæt det`}</a>`
+        : p.exercises.length ? `<button class="btn wide" data-act="start" data-pass="${p.id}">Start passet nu</button>` : ''}
+    <button class="btn primary wide" data-act="openPick" data-p="${p.id}">${icon('plus')} Vælg øvelser</button>
+    ${p.exercises.length ? `<p class="muted">Tryk på en øvelse for at rette sæt, pause og superset.</p>
     <ol class="list edit">${p.exercises.map((e, i) => `<li><a href="#/program/${p.id}/${e.id}"><b>${esc(e.name)}</b>
-      <span>${esc((e.variants[b] || e.variants.std).text)}</span>${e.pause ? `<span class="pzline ${e.pause.kind}">Pause: ${esc(e.pause.name)}</span>` : ''}${e.notes ? `<span class="muted">Note: ${esc(e.notes)}</span>` : ''}</a>
-      <span class="ctl"><button data-act="mv" data-p="${p.id}" data-i="${i}" data-d="-1" aria-label="Flyt op">↑</button><button data-act="mv" data-p="${p.id}" data-i="${i}" data-d="1" aria-label="Flyt ned">↓</button></span></li>`).join('')}</ol>
-    <button class="btn wide" data-act="addex" data-p="${p.id}">Ny tom øvelse</button>
-    <button class="btn wide" data-act="openAddPick">Hent øvelse fra et andet pas</button>
-    <button class="btn wide" data-act="copypass" data-p="${p.id}">Kopiér hele passet</button>
-    <dialog class="sheet" id="addpick"><div class="sheet-in"><h2>Hent øvelse til ${esc(p.name)}</h2>
-      <div class="ovl">${data.program.passes.filter(q => q.id !== p.id).flatMap(q => q.exercises.map(x => `<button type="button" class="ov" data-act="addfrom" data-p="${p.id}" data-q="${q.id}" data-e="${x.id}"><span class="ov-st">${esc(q.id)}</span><span class="ov-main"><b>${esc(x.name)}</b><small>${esc(x.variants.std.text)}</small></span></button>`)).join('')}</div>
-      <div class="sheet-actions"><button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div></div></dialog>
-    <details class="cue"><summary>Ret pas og opvarmning</summary>
+      <span>${esc((e.variants[b] || e.variants.std).text)}</span>${e.ssWith ? `<span class="ssline">Superset med ${esc(exById(e.ssWith)?.name || '')}</span>` : ''}${e.pause ? `<span class="pzline ${e.pause.kind}">Mellem sæt: ${esc(e.pause.name)}</span>` : ''}${e.notes ? `<span class="muted">Note: ${esc(e.notes)}</span>` : ''}</a>${ctl('mv', i)}</li>`).join('')}</ol>` : '<p class="muted">Passet er tomt. Vælg øvelser fra biblioteket.</p>'}
+    ${mobP ? '' : `<h2 class="h2">Opvarmning</h2>
+    ${p.warmup?.length ? `<ol class="list edit">${p.warmup.map((w, i) => `<li><a href="${item(w.step).id ? '#/bibliotek/' + item(w.step).id : '#/program/' + p.id}"><b>${esc(w.step)}</b><span>${esc(w.dose)}</span></a>${ctl('wm', i)}</li>`).join('')}</ol>` : '<p class="muted">Ingen opvarmning.</p>'}
+    <button class="btn wide" data-act="openPick" data-p="${p.id}" data-wu="1">${icon('plus')} Hent opvarmning fra biblioteket</button>`}
+    <dialog class="sheet" id="pick"></dialog>
+    <details class="cue"><summary>Navn, beskrivelse, kopi og sletning</summary>
     <form id="pf" class="form">
-      <label>Navn<input name="name" value="${esc(p.name)}"></label>
+      <label>Navn<input name="name" value="${esc(p.name)}" required></label>
       <label>Beskrivelse<input name="focus" value="${esc(p.focus)}"></label>
-      <label>Opvarmning <small>én pr. linje: øvelse | dosis</small><textarea name="warmup" rows="5">${esc(p.warmup.map(w => `${w.step} | ${w.dose}`).join('\n'))}</textarea></label>
+      ${mobP ? '' : `<label>Opvarmning som tekst <small>én pr. linje: øvelse | dosis</small><textarea name="warmup" rows="5">${esc((p.warmup || []).map(w => `${w.step} | ${w.dose}`).join('\n'))}</textarea></label>`}
       <button class="btn primary wide">Gem pas</button>
     </form>
-    <button class="btn danger wide" data-act="delpass" data-p="${p.id}">Slet pas ${esc(p.id)}</button></details></section>`;
+    <button class="btn wide" data-act="copypass" data-p="${p.id}">Kopiér hele passet</button>
+    <button class="btn danger wide" data-act="delpass" data-p="${p.id}">Slet ${esc(p.name)}</button></details></section>`;
   $('#pf').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
-    p.name = f.name.trim(); p.focus = f.focus.trim();
-    p.warmup = f.warmup.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [step, dose = ''] = l.split('|').map(x => x.trim()); return { step, dose }; });
+    p.name = f.name.trim() || p.name; p.focus = f.focus.trim();
+    if (f.warmup != null) p.warmup = f.warmup.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [step, dose = ''] = l.split('|').map(x => x.trim()); return { step, dose }; });
     saveProgram(); toast('Pas gemt'); render();
   });
 }
-acts.addpass = () => {
-  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(l => !passById(l));
-  const p = { id: letters[0], name: 'Nyt pas', focus: '', weekday: 2, warmup: [], exercises: [] };
-  data.program.passes.push(p); saveProgram(); go(`#/program/${p.id}`);
+// Et bogstav, der har været brugt i loggen, genbruges ikke: ellers arver et nyt pas det gamles historik.
+const freeLetter = () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find(l => !passById(l) && !data.sessions.some(s => s.passId === l));
+acts.addpass = ({ type }) => {
+  const id = freeLetter(); if (!id) return toast('Ikke flere pasbogstaver', true);
+  const p = { id, name: type ? 'Mobilitet' : 'Nyt pas', focus: '', weekday: 2, warmup: [], exercises: [], ...(type ? { type } : {}) };
+  data.program.passes.push(p); saveProgram(); go(`#/program/${p.id}`); setTimeout(() => acts.openPick({ p: id }), 60);
 };
 acts.delpass = ({ p }) => {
-  if (!confirm(`Slet pas ${p} fra programmet? Dine logs fra passet bevares.`)) return;
+  if (active()?.passId === p) return toast('Passet er i gang. Afslut det først', true);
+  if (!confirm(`Slet ${passById(p).name} fra programmet? Dine logs fra passet bevares.`)) return;
   data.program.passes = data.program.passes.filter(x => x.id !== p); saveProgram(); go('#/program');
 };
 acts.mv = ({ p, i, d }) => {
@@ -1000,15 +1138,12 @@ acts.mv = ({ p, i, d }) => {
   if (b < 0 || b >= ex.length) return;
   [ex[a], ex[b]] = [ex[b], ex[a]]; saveProgram(); render();
 };
-acts.openAddPick = () => $('#addpick').showModal();
-acts.addfrom = ({ p, q, e }) => {
-  const src = passById(q).exercises.find(x => x.id === e), copy = structuredClone(src);
-  copy.id = `${p}-${L.uid()}`; delete copy.ssWith; delete copy.replaced;
-  passById(p).exercises.push(copy); saveProgram(); toast('Øvelse hentet'); go(`#/program/${p}/${copy.id}`);
-};
+acts.mvRm = ({ p, i }) => { const q = passById(p), e = q.exercises[+i]; if (!confirm(`Fjern ${e.name} fra ${q.name}? Den bliver i biblioteket, og historikken bevares.`)) return; dropEx(q, e); saveProgram(); render(); };
+acts.wm = ({ p, i, d }) => { const w = passById(p).warmup, a = +i, b = a + +d; if (b < 0 || b >= w.length) return; [w[a], w[b]] = [w[b], w[a]]; saveProgram(); render(); };
+acts.wmRm = ({ p, i }) => { passById(p).warmup.splice(+i, 1); saveProgram(); toast('Fjernet fra opvarmningen'); render(); };
 acts.copyex = ({ p, e }) => {
   const pass = passById(p), src = pass.exercises.find(x => x.id === e), copy = structuredClone(src);
-  copy.id = `${p}-${L.uid()}`; copy.name = `${src.name} (kopi)`; delete copy.ssWith; delete copy.replaced;
+  copy.id = `${p}-${L.uid()}`; delete copy.ssWith; delete copy.replaced;
   pass.exercises.splice(pass.exercises.indexOf(src) + 1, 0, copy); saveProgram(); toast('Øvelse kopieret'); go(`#/program/${p}/${copy.id}`);
 };
 acts.moveex = ({ p, e }) => {
@@ -1018,66 +1153,55 @@ acts.moveex = ({ p, e }) => {
   from.exercises = from.exercises.filter(x => x !== ex); dest.exercises.push(ex);
   saveProgram(); toast(`Flyttet til ${dest.name}`); go(`#/program/${to}/${ex.id}`);
 };
-acts.addex = ({ p }) => {
-  const e = { id: `${p}-${L.uid()}`, name: 'Ny øvelse', group: '', restSec: 90, steps: '', focus: '', why: '', video: '', variants: { std: { text: '3 × 8-10' }, hyp: { text: '3 × 10-12' }, deload: { text: '2 × 8 @ RPE 6' } }, pause: null };
-  passById(p).exercises.push(e); saveProgram(); go(`#/program/${p}/${e.id}`);
-};
+const restOpts = (cur) => [...new Set([0, 15, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, +cur || 0])].sort((a, b) => a - b).map(v => `<option value="${v}" ${v === (+cur || 0) ? 'selected' : ''}>${v ? fmtRest(v) : 'Ingen'}</option>`).join('');
 function exerciseEditor(passId, exId) {
   const p = passById(passId), e = p?.exercises.find(x => x.id === exId); if (!e) return go('#/program');
-  const pz = e.pause || { name: '', dose: '', link: '', kind: 'mobilitet' };
-  app.innerHTML = `<section class="pad"><a class="crumb" href="#/program/${p.id}">Pas ${esc(p.id)}: ${esc(p.name)}</a>
+  ensureLib();
+  const pz = e.pause || { name: '', dose: '' }, mob = L.isMob(e), it = L.libFind(data, e.name), mobs = sortedLib().filter(L.isMob);
+  app.innerHTML = `<section class="pad"><a class="crumb" href="#/program/${p.id}">${esc(p.name)}</a>
+    <h1 class="display small">${esc(e.name)}</h1>
+    ${it ? `<a class="lib" href="#/bibliotek/${esc(it.id)}">${thumb(it)}<span class="lib-m"><b>Ret navn, video og teknik</b><small>Gælder alle pas, der bruger øvelsen</small></span>${icon('chev')}</a>` : ''}
+    <h2 class="h2">I dette pas</h2>
     <form id="ef" class="form">
-      <label>Navn<input name="name" value="${esc(e.name)}" required></label>
-      <label>Standard (sæt × reps)<input name="std" value="${esc(e.variants.std.text)}"></label>
+      ${mob ? `<label>Dosis <small>fx 2×8/side eller 2×30 sek</small><input name="std" value="${esc(e.variants.std.text)}" required></label>` : `<label>Standard (sæt × reps)<input name="std" value="${esc(e.variants.std.text)}" required></label>
       <label>Hypertrofi-blok<input name="hyp" value="${esc(e.variants.hyp?.text)}"></label>
-      <label>Deload<input name="deload" value="${esc(e.variants.deload?.text)}"></label>
-      <label>Pause mellem sæt <small>0 = direkte videre (superset)</small><select name="restSec">${[...new Set([0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, +e.restSec || 0])].sort((a, b) => a - b).map(v => `<option value="${v}" ${v === (+e.restSec || 0) ? 'selected' : ''}>${v ? fmtRest(v) : 'Ingen (superset)'}</option>`).join('')}</select></label>
-      <label>Hvorfor denne pause <small>vises i pausevælgeren</small><textarea name="restWhy" rows="2">${esc(e.restWhy)}</textarea></label>
-      <label>Superset med <small>springer til partneren efter hvert sæt</small><select name="ssWith"><option value="">Ingen</option>${(passById(passId)?.exercises || []).filter(x => x.id !== e.id).map(x => `<option value="${esc(x.id)}" ${e.ssWith === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-      <details class="edsec"><summary>Pauseøvelse (mobilitet/skulder)</summary><fieldset>
-        <label>Vælg blandt mine pauseøvelser<select id="pzpick"><option value="">Skriv selv nedenfor</option>${[...pauseBankMap()].map(([n]) => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></label>
-        <label>Navn<input name="pzname" value="${esc(pz.name)}"></label>
-        <label>Dosis<input name="pzdose" value="${esc(pz.dose)}"></label>
-        <label>Link<input name="pzlink" value="${esc(pz.link)}"></label>
-        <label>Udførelse (trin)<textarea name="pzsteps" rows="2">${esc(pz.steps)}</textarea></label>
-        <label>Formål og kilde<textarea name="pzwhy" rows="2">${esc(pz.why)}</textarea></label>
-        <label>Type<select name="pzkind"><option value="mobilitet">Mobilitet</option><option value="skulder" ${pz.kind === 'skulder' ? 'selected' : ''}>Skulder-genoptræning</option></select></label>
-      </fieldset></details>
-      <details class="edsec"><summary>Teknik og video</summary>
-      <label>Sådan gør du <small>én pointe pr. linje eller sætning</small><textarea name="steps" rows="3">${esc(e.steps)}</textarea></label>
-      <label>Fokus<textarea name="focus" rows="2">${esc(e.focus)}</textarea></label>
-      <label>Video-link<input name="video" value="${esc(e.video)}"></label></details>
-      <details class="edsec"><summary>Hvorfor den er i programmet</summary>
-      <label>Hvorfor netop denne øvelse<textarea name="whyEx" rows="3">${esc(e.whyEx)}</textarea></label>
-      <label>Hvorfor dette antal sæt × reps<textarea name="whyDose" rows="3">${esc(e.whyDose)}</textarea></label>
-      <label>Kilde<input name="src" value="${esc(e.src)}"></label>
-      <label>Gammel hvorfor-tekst <small>vises kun, hvis felterne ovenfor er tomme</small><textarea name="why" rows="2">${esc(e.why)}</textarea></label></details>
+      <label>Deload<input name="deload" value="${esc(e.variants.deload?.text)}"></label>`}
+      <label>Pause efter sæt <small>ingen = direkte videre (superset)</small><select name="restSec">${restOpts(e.restSec)}</select></label>
+      <label>Superset med <small>springer til partneren efter hvert sæt</small><select name="ssWith"><option value="">Ingen</option>${p.exercises.filter(x => x.id !== e.id).map(x => `<option value="${esc(x.id)}" ${e.ssWith === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      ${mob ? '' : `<label>Mobilitet mellem sæt <small>fra dit bibliotek</small><select name="pzname" id="pzpick"><option value="">Ingen</option>${mobs.map(x => `<option value="${esc(x.name)}" ${L.normName(x.name) === L.normName(pz.name) ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      <label id="pzdl" ${pz.name ? '' : 'hidden'}>Dosis mellem sæt<input name="pzdose" value="${esc(pz.dose)}"></label>`}
       <label>Mine faste noter <small>vises hver gang, og Claude læser dem</small><textarea name="notes" rows="3" placeholder="Fx brug maskine 2, sæde i hul 4, skulder ok under 30 kg">${esc(e.notes)}</textarea></label>
-      <details class="edsec"><summary>Avanceret</summary><label>Gruppe <small>første bogstav bliver koden, fx D1 og D2</small><input name="group" value="${esc(e.group)}"></label></details>
-      <button class="btn primary wide">Gem øvelse</button>
+      <details class="edsec"><summary>Begrundelser og gruppe</summary>
+        <label>Hvorfor dette antal sæt × reps<textarea name="whyDose" rows="3">${esc(e.whyDose)}</textarea></label>
+        <label>Hvorfor denne pause <small>vises i pausevælgeren</small><textarea name="restWhy" rows="2">${esc(e.restWhy)}</textarea></label>
+        <label>Gruppe <small>første bogstav bliver koden, fx D1 og D2</small><input name="group" value="${esc(e.group)}"></label></details>
+      <button class="btn primary wide">Gem</button>
     </form>
-    <button class="btn wide" data-act="copyex" data-p="${p.id}" data-e="${e.id}">Kopiér øvelsen</button>
+    <button class="btn wide" data-act="copyex" data-p="${p.id}" data-e="${e.id}">Kopiér øvelsen i passet</button>
     <div class="moverow"><select id="moveto"><option value="">Flyt til pas…</option>${data.program.passes.filter(q => q.id !== p.id).map(q => `<option value="${q.id}">${esc(q.id)}: ${esc(q.name)}</option>`).join('')}</select><button class="btn" data-act="moveex" data-p="${p.id}" data-e="${e.id}">Flyt</button></div>
-    <button class="btn danger wide" data-act="delex" data-p="${p.id}" data-e="${e.id}">Slet øvelse fra pas ${esc(p.id)}</button></section>`;
-  $('#pzpick').addEventListener('change', (ev) => {
-    const v = pauseBankMap().get(ev.target.value); if (!v) return; const f = $('#ef');
-    f.pzname.value = ev.target.value; f.pzlink.value = v.pz.link || ''; f.pzsteps.value = v.pz.steps || ''; f.pzwhy.value = v.pz.why || ''; f.pzkind.value = v.pz.kind || 'mobilitet';
-    if (!f.pzdose.value) f.pzdose.value = v.pz.dose || '';
-  });
+    <button class="btn danger wide" data-act="delex" data-p="${p.id}" data-e="${e.id}">Fjern fra ${esc(p.name)}</button></section>`;
+  $('#pzpick')?.addEventListener('change', (ev) => { const x = L.libFind(data, ev.target.value), f = $('#ef'); $('#pzdl').hidden = !x; f.pzdose.value = x ? (x.name === pz.name && pz.dose) || x.dose : ''; });
   $('#ef').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const f = Object.fromEntries(new FormData(ev.target));
-    if (f.name.trim() !== e.name) (e.replaced ||= []).push({ from: e.name, date: L.today() });
-    Object.assign(e, { name: f.name.trim(), restSec: +f.restSec || 0, ssWith: f.ssWith || undefined, steps: f.steps.trim(), focus: f.focus.trim(), why: f.why.trim(), video: f.video.trim(), notes: f.notes.trim(), group: f.group.trim(), restWhy: f.restWhy.trim(), whyEx: f.whyEx.trim(), whyDose: f.whyDose.trim(), src: f.src.trim() });
-    e.variants = { std: { text: f.std.trim() }, hyp: { text: f.hyp.trim() }, deload: { text: f.deload.trim() } };
-    e.pause = f.pzname.trim() ? { name: f.pzname.trim(), dose: f.pzdose.trim(), link: f.pzlink.trim(), kind: f.pzkind, steps: f.pzsteps.trim(), why: f.pzwhy.trim(), when: 'mellem' } : null;
-    saveProgram(); toast('Øvelse gemt'); go(`#/program/${p.id}`);
+    const f = Object.fromEntries([...new FormData(ev.target)].map(([k, v]) => [k, v.trim()]));
+    if (!/\d/.test(f.std)) return toast('Skriv sæt × reps, fx 3 × 8-10', true);
+    const ss = f.ssWith || undefined;
+    if (ss && ss !== e.ssWith) clearLinks(p, [e.id, ss]);
+    Object.assign(e, { restSec: +f.restSec || 0, ssWith: ss, notes: f.notes, group: f.group, restWhy: f.restWhy, whyDose: f.whyDose });
+    const v = (t) => ({ text: t });
+    if (mob) { const d = L.normDose(f.std); e.variants = { std: v(d), hyp: v(d), deload: v(d) }; }
+    else {
+      e.variants = { std: v(f.std), hyp: v(f.hyp || f.std), deload: v(f.deload || f.std) };
+      const x = f.pzname && L.libFind(data, f.pzname);
+      e.pause = !x ? null : e.pause && L.normName(e.pause.name) === L.normName(x.name) ? { ...e.pause, dose: f.pzdose || x.dose } : L.pauseFromLib(x, f.pzdose);
+    }
+    saveProgram(); toast('Gemt'); go(`#/program/${p.id}`);
   });
 }
 acts.delex = ({ p, e }) => {
   const pass = passById(p), ex = pass.exercises.find(x => x.id === e);
-  if (!confirm(`Slet ${ex.name} fra programmet? Historikken bevares.`)) return;
-  pass.exercises = pass.exercises.filter(x => x.id !== e); saveProgram(); go(`#/program/${p}`);
+  if (!confirm(`Fjern ${ex.name} fra ${pass.name}? Den bliver i biblioteket, og historikken bevares.`)) return;
+  dropEx(pass, ex); saveProgram(); go(`#/program/${p}`);
 };
 
 // ---------------- Indstillinger ----------------

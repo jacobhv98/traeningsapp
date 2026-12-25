@@ -573,7 +573,7 @@ dialog.sheet { overscroll-behavior: contain; max-height: 88dvh; overflow: auto; 
 /* Ingen dobbelttryk-zoom på knapper */
 button, a, .mc, .chip, input, select, textarea { touch-action: manipulation; }
 /* Større trykflader */
-.prog button { height: 4px; padding: 18px 0; margin: -18px 0; background-clip: content-box; }
+.prog button { height: 4px; padding: 18px 0; margin: -18px 0; background-clip: content-box !important; }
 .prog { padding-top: 14px; padding-bottom: 12px; }
 .syncmini { min-height: 44px; display: inline-flex; align-items: center; }
 .dpill button { min-width: 36px; min-height: 36px; }
@@ -587,3 +587,31 @@ button, a, .mc, .chip, input, select, textarea { touch-action: manipulation; }
 .rb-ok { display: grid; place-items: center; width: 40px; color: var(--ink); }
 .crumb { display: inline-flex; align-items: center; min-height: 44px; }
 .btn.small { white-space: nowrap; }
+
+/* Øvelsesbibliotek og programbygger */
+.libl { display: grid; gap: 8px; margin: 12px 0; }
+.libl.scroll { max-height: 46dvh; overflow: auto; overscroll-behavior: contain; margin: 0; align-content: start; }
+.lib { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 8px 12px 8px 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--s1); color: var(--text); text-align: left; text-decoration: none; cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 64px; }
+.lib[hidden], .form [hidden], .form[hidden] { display: none; }
+.sheet .lib { background: var(--s2); }
+.lib > .i { color: var(--ter); }
+.lib.on { border-color: color-mix(in srgb, var(--green) 50%, transparent); }
+.lib-m { flex: 1; min-width: 0; }
+.lib-m b { display: block; font-weight: 700; overflow-wrap: anywhere; }
+.th { position: relative; flex: none; width: 80px; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; display: grid; place-items: center; background: var(--s2); color: var(--ter); }
+.sheet .th { background: var(--s1); }
+.th img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tg { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--s1); }
+.lib.on .tg { background: var(--green); color: #06210f; }
+.bad { color: var(--red); } .warn { color: var(--amber); }
+.kinds button { padding: 0 4px; }
+.lvid { display: flex; align-items: center; gap: 12px; } .lvid:empty { display: none; } .lvid small { flex: 1; }
+.pick-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.uses { display: grid; gap: 8px; margin-bottom: 14px; }
+.uses a { display: block; padding: 10px 14px; border-radius: 14px; background: var(--s1); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.libcta { margin-bottom: 14px; }
+.list.edit .ctl { gap: 4px; } .list.edit .ctl button { width: 34px; height: 44px; display: grid; place-items: center; padding: 0; } .list.edit .ctl .rm { color: var(--red); } .list.edit .ctl .i { width: 17px; height: 17px; }
+.list.edit li > a { min-width: 0; overflow-wrap: anywhere; }
+.ssline { color: var(--purple) !important; }
+.ltr.mob { color: var(--teal); }
+.mobr .mob-d { font-size: 20px; font-weight: 800; }
