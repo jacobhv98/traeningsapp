@@ -649,9 +649,5 @@ button, a, .mc, .chip, input, select, textarea { touch-action: manipulation; }
 .oldnotes li { padding: 10px 0; border-top: 1px solid var(--line); }
 .oldnotes li:first-child { border-top: 0; }
 .oldnotes p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-/* Kost og indkøb */
-.kbar { display: flex; align-items: center; justify-content: space-between; min-height: 38px; color: var(--sec); }
-.kbuy { list-style: none; margin: 0; padding: 0; } .kbuy li + li { border-top: 1px solid var(--line); }
-.kbuy .check { min-height: 48px; padding: 8px 2px; } .kbuy .check b { font-size: 16px; font-weight: 600; }
-.kst { font-style: normal; color: var(--acc); }
+/* Kostnoter */
 .nl li .kv { margin-top: 3px; color: var(--text); }
