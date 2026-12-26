@@ -650,4 +650,6 @@ button, a, .mc, .chip, input, select, textarea { touch-action: manipulation; }
 .oldnotes li:first-child { border-top: 0; }
 .oldnotes p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Kostnoter */
+.kost .nl li { padding: 4px 0 4px 10px; margin-bottom: 4px; } .kost .nl li b, .kost .nl li b + span { display: inline; } .kost .nl li b::after { content: ': '; }
+.kost .nplain li, .kost .nstep li { padding-top: 5px; padding-bottom: 5px; }
 .nl li .kv { margin-top: 3px; color: var(--text); }

@@ -165,14 +165,14 @@ function kostView(dato) {
   if (!k) { app.innerHTML = `<section class="pad"><a class="crumb" href="#/ernaering">Ernæring</a><h1 class="display">Kostnoter</h1><div class="empty"><b>Ingen noter endnu</b><p>Bed din personlige træner om en kostanalyse.</p></div></section>`; return; }
   const plain = (a) => `<ul class="nplain">${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
   const pairs = (a) => `<ul class="nl more">${a.map(x => `<li><b>${esc(x.navn)}</b><span>${esc(x.hvorfor)}</span>${x.varer ? `<span class="kv">${esc(x.varer)}</span>` : ''}</li>`).join('')}</ul>`;
-  app.innerHTML = `<section class="pad"><a class="crumb" href="#/ernaering">Ernæring</a><h1 class="display">Kostnoter</h1>
+  app.innerHTML = `<section class="pad kost"><a class="crumb" href="#/ernaering">Ernæring</a><h1 class="display">Kostnoter</h1>
     <p class="nupd">${dkDato(k.dato)}. ${esc(k.periode || '')}</p>
     ${nutCard('check', 'De 5 vigtigste', 'For fedttab og muskler', `<ol class="nstep">${k.vigtigst.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`, true)}
-    ${nutCard('leaf', 'Mod sult og overspisning', 'Madvarer og råd, der holder dig mæt', `<h4 class="nh more">Mætter mest</h4>${pairs(k.sult.madvarer)}<h4 class="nh">Råd</h4>${plain(k.sult.raad)}${k.sult.kilde ? `<small class="nsrc">Kilde: ${esc(k.sult.kilde)}</small>` : ''}`, true)}
-    ${nutCard('check', 'Bliv ved med at spise', 'I samme mængder', plain(k.behold), true)}
-    ${nutCard('leaf', 'Det mangler du', 'Hvorfor, og billige madvarer', pairs(k.mangler), true)}
-    ${nutCard('list', 'Spis mindre af', 'Det fylder for meget', plain(k.mindre), true)}
-    ${(k.udfordringer || []).map(u => nutCard('wave', esc(u.titel), 'Dit spørgsmål', plain(u.punkter), true)).join('')}
+    ${nutCard('leaf', 'Mod sult og overspisning', 'Madvarer og råd, der holder dig mæt', `<h4 class="nh more">Mætter mest</h4>${pairs(k.sult.madvarer)}<h4 class="nh">Råd</h4>${plain(k.sult.raad)}${k.sult.kilde ? `<small class="nsrc">Kilde: ${esc(k.sult.kilde)}</small>` : ''}`)}
+    ${nutCard('check', 'Bliv ved med at spise', 'I samme mængder', plain(k.behold))}
+    ${nutCard('leaf', 'Det mangler du', 'Hvorfor, og billige madvarer', pairs(k.mangler))}
+    ${nutCard('list', 'Spis mindre af', 'Det fylder for meget', plain(k.mindre))}
+    ${(k.udfordringer || []).map(u => nutCard('wave', esc(u.titel), 'Dit spørgsmål', plain(u.punkter))).join('')}
     ${logs.length > 1 ? `<h2 class="h2">Tidligere</h2><div class="menu">${logs.filter(x => x !== k).map(x => `<a class="mi" href="#/ernaering/kost/${esc(x.dato)}"><span class="mi-main"><b>${esc(x.titel)}</b><small>${dkDato(x.dato)}</small></span><span class="mi-go">${icon('chev')}</span></a>`).join('')}</div>` : ''}
   </section>`;
   fetchErnaering().then(ok => { if (ok && location.hash.startsWith('#/ernaering') && !busy()) render(); });
@@ -228,7 +228,7 @@ function home() {
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v29';
+const APP_VERSION = 'v30';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;
