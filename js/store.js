@@ -68,7 +68,7 @@ async function gh(method, body, path = cfg.path) {
 }
 
 // Ernæring: privat fil ernaering.json (skrives kun af AI-skillen, appen læser). Kopi i localStorage, hentes højst hver 6. time.
-const ERN = 'traening.ernaering.v1';
+const ERN = 'traening.ernaering.v2';
 export const ernaeringCache = () => { try { return JSON.parse(localStorage.getItem(ERN) || 'null'); } catch { return null; } };
 export async function fetchErnaering(force = false) {
   const c = ernaeringCache();
