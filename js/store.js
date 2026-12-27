@@ -133,7 +133,8 @@ export async function sync({ pushOnly = false } = {}) {
   // som så bliver det nyeste. Kun selve passet i gang beholdes, som det er på telefonen.
   const live = pushOnly ? data.sessions.filter(s => s.status === 'active' && !s.deleted) : [];
   data = mergeData(data, merged);
-  for (const s of live) { const i = data.sessions.findIndex(x => x.id === s.id); if (i >= 0) data.sessions[i] = s; }
+  // Er passet slettet eller afsluttet i skyen med nyere stempel, gælder skyen.
+  for (const s of live) { const i = data.sessions.findIndex(x => x.id === s.id), m = data.sessions[i]; if (i >= 0 && !((m.deleted || m.status !== 'active') && (m.updatedAt || '') > (s.updatedAt || ''))) data.sessions[i] = s; }
   cfg.dirty = rev !== startRev;
   cfg.lastSync = now();
   save(false);

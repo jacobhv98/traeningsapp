@@ -35,6 +35,11 @@ const pairOf = (p, ex) => {
   if (ex.ssWith) { const o = p.exercises.find(x => x.id === ex.ssWith); return o ? { first: ex, second: o } : null; }
   const f = p.exercises.find(x => x.ssWith === ex.id); return f ? { first: f, second: ex } : null;
 };
+const partnerIdx = (s, i) => {
+  const p = passById(s.passId), x = p && exById(s.entries[i]?.exerciseId), pr = x && pairOf(p, x); if (!pr) return -1;
+  const o = pr.first === x ? pr.second : pr.first; return s.entries.findIndex(e => e.exerciseId === o.id);
+};
+const stepFrom = (s, d) => L.stepIdx(s.entries.length, s.cursor || 0, d, (i) => partnerIdx(s, i));
 const exById = (id) => { for (const p of data.program.passes) for (const e of p.exercises) if (e.id === id) return e; return null; };
 const active = () => data.sessions.find(s => s.status === 'active' && !s.deleted);
 const absWeek = () => L.trainingAbsWeek(data);
@@ -47,8 +52,14 @@ const libReady = () => !cfg.token || !!syncStatus.at; // først efter en vellykk
 let wl = null, audioCtx = null;
 const wake = async () => { if (wl || cfg.wake === false || !('wakeLock' in navigator)) return; try { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); } catch {} };
 const unwake = () => { try { wl?.release(); } catch {} wl = null; };
-const unlockAudio = () => { try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch {} };
-const beep = async () => { try { if (!audioCtx) return; if (audioCtx.state !== 'running') await audioCtx.resume(); const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.18; o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.28); } catch {} };
+// Lyd: må aldrig stoppe en lydbog i en anden app. 'ambient' blander bippet med anden lyd, og kanalen er lukket ned undtagen under selve bippet.
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const soundOn = () => cfg.sound !== false && (!isIOS || !!navigator.audioSession);
+let beeping = false;
+const hushAudio = () => { try { if (audioCtx?.state === 'running') audioCtx.suspend(); } catch {} };
+const unlockAudio = () => { if (!soundOn() || audioCtx) return; try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; audioCtx = new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume().then(() => { if (!beeping) hushAudio(); }).catch(() => {}); } catch {} };
+const beep = async () => { if (!soundOn() || !audioCtx || document.hidden) return; beeping = true; const end = () => { beeping = false; hushAudio(); }; try { await audioCtx.resume(); const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.18; o.connect(g); g.connect(audioCtx.destination); o.onended = end; o.start(); o.stop(audioCtx.currentTime + 0.28); } catch { end(); } };
+document.addEventListener('visibilitychange', () => { if (document.hidden) { beeping = false; hushAudio(); } });
 
 // ---------------- Router ----------------
 const routes = {
@@ -86,7 +97,6 @@ window.addEventListener('hashchange', render);
 const acts = {};
 app.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
-  unlockAudio();
   if (el) { ev.preventDefault(); acts[el.dataset.act]?.(el.dataset, el); }
 });
 
@@ -207,7 +217,7 @@ function home() {
   const dl = data.cycle.deloadWeek || 8;
   // Sidste gang et pas blev gennemført (alle uger), og om et pas i gang er glemt fra en tidligere dag.
   const lastDone = (pid) => data.sessions.filter(s => s.passId === pid && s.status === 'done' && !s.deleted && s.date).map(s => s.date).sort().pop();
-  const stale = a && a.date && a.date < L.today();
+  const stale = a && a.date && (a.lastSetAt ? L.dayOf(a.lastSetAt) : a.date) < L.today();
   const peek = hero ? hero.exercises.slice(0, 4).map(e => `<li>${esc(e.name)}</li>`).join('') + (hero.exercises.length > 4 ? `<li class="more">+ ${hero.exercises.length - 4} øvelser</li>` : '') : '';
   app.innerHTML = `<section class="pad">
     <header class="hd"><h1>Uge ${w}<small>af ${data.cycle.length}</small></h1><span class="hd-r"><a class="syncmini" href="#/mere" aria-label="Synk-status">${syncChip()}</a><span class="pill ${b}">${BLOCK[b]}</span></span></header>
@@ -232,7 +242,7 @@ function home() {
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v31';
+const APP_VERSION = 'v32';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;
@@ -265,7 +275,13 @@ function chipText() {
   return cfg.lastSync ? `Sidst gemt i skyen kl. ${hhmm(cfg.lastSync)}` : 'Venter på første synk';
 }
 const syncChip = () => `<span class="syncchip ${syncStatus.state}" role="status">${chipText()}</span>`;
-onSyncStatus(() => document.querySelectorAll('.syncchip').forEach(el => { el.className = `syncchip ${syncStatus.state}`; el.textContent = chipText(); }));
+onSyncStatus(() => {
+  document.querySelectorAll('.syncchip').forEach(el => { el.className = `syncchip ${syncStatus.state}`; el.textContent = chipText(); });
+  if (syncStatus.state !== 'ok') return;
+  // Er programmet ændret på en anden enhed, følger passet i gang med. Er passet slettet dér, forlades det.
+  const changed = syncActive(); if (changed) save();
+  if (location.hash.startsWith('#/pas') && !busy() && (changed || !active())) render();
+});
 function syncBox() {
   return `<div class="syncbox">
     <div>${syncChip()}${syncStatus.detail ? `<small>Bekræftet i skyen: ${esc(syncStatus.detail)}</small>` : ''}</div>
@@ -287,7 +303,7 @@ acts.start = ({ pass }) => {
   if (a && !discard(a, `Du har pas ${a.passId} i gang. Skift til ${p.name}?`)) return;
   const s = {
     id: L.uid(), date: L.today(), passId: p.id, week: week(), block: block(), status: 'active', startedAt: L.now(), weekNo: absWeek(), cursor: 0, warmupDone: wuToday(p.id),
-    entries: p.exercises.map(e => ({ exerciseId: e.id, name: e.name, sets: [], pauseDone: [], note: '' })), note: '',
+    entries: p.exercises.map(e => L.newEntry(data, e)), note: '',
   };
   upsert('sessions', s);
   localStorage.removeItem(WU);
@@ -347,6 +363,7 @@ acts.wu = ({ i }) => {
   if (pid) { const done = wuToday(pid); done[i] = !done[i]; localStorage.setItem(WU, JSON.stringify({ pass: pid, date: L.today(), done })); return render(); }
   const s = active(); s.warmupDone[i] = !s.warmupDone[i]; upsert('sessions', s); render();
 };
+acts.toggleSound = () => { cfg.sound = cfg.sound === false; saveCfg(); if (cfg.sound) unlockAudio(); else { try { audioCtx?.close(); } catch {} audioCtx = null; } render(); };
 acts.toggleWake = () => { cfg.wake = cfg.wake === false; saveCfg(); if (!cfg.wake) unwake(); render(); };
 acts.wuStart = () => go('#/pas');
 acts.wuSkip = () => { const s = active(); if (!s.warmupDone.some(Boolean)) { s.warmupSkipped = true; upsert('sessions', s); } go('#/pas'); };
@@ -384,7 +401,7 @@ function session() {
   // Teknik og video følger den øvelse, der faktisk laves (også ved udskiftning til en øvelse fra biblioteket).
   const gd = entry.swappedFrom ? (L.libFind(data, entry.name) || {}) : ex;
   const prev = hist[0]?.entry.sets || [];
-  const target = data.targets.find(t => t.id === entry.exerciseId && !t.deleted);
+  const target = entry.swappedFrom ? null : data.targets.find(t => t.id === entry.exerciseId && !t.deleted);
   const sugg = L.suggestNext(hist, variant, s.block);
   const oldNotes = L.notesFor(data, entry.swappedFrom ? null : entry.exerciseId, s.id, entry.name);
   const nRows = Math.max(tgt.sets || 3, entry.sets.length) + (entry.extra || 0);
@@ -393,7 +410,7 @@ function session() {
   const restHere = resting && rest.exId === entry.exerciseId;
   const pz = ex.pause;
   const pzWhere = pz ? data.program.passes.flatMap(q => q.exercises.filter(x => x.pause?.name === pz.name).map(x => `${x.name} (${q.name})`)) : [];
-  const isLast = idx === s.entries.length - 1;
+  const nextI = stepFrom(s, 1), prevI = stepFrom(s, -1), isLast = nextI < 0;
   const baseMob = +((pz?.dose || '').match(/(\d+)\s*[x×]/i)?.[1] || (pz?.dose || '').match(/\d+/)?.[0] || 2);
   const mobTotal = Math.min(Math.max(entry.mobN || baseMob, baseMob, entry.mobDone || 0), 12), mobDone = entry.mobDone || 0;
   const pzKeep = pzKeepOpen; pzKeepOpen = false;
@@ -418,8 +435,8 @@ function session() {
   app.innerHTML = `
   <header class="top">
     <button class="tb back" data-act="openLeave" aria-label="Forlad pas">${icon('chevl')}<span>${esc(p.name)}</span></button>
-    <button class="tb mid" data-act="openOverview" aria-label="Vis alle øvelser">Øvelse ${idx + 1} af ${s.entries.length}${s.block === 'deload' ? ', deload' : ''}${icon('chevd')}</button>
-    <button class="nb-icon" data-act="openMore" aria-label="Udskift eller spring over">${icon('dots')}</button>
+    <span class="tnav"><button class="tn" data-act="move" data-d="-1" ${prevI < 0 ? 'disabled' : ''} aria-label="Forrige øvelse">${icon('chevl')}</button><button class="tb mid" data-act="openOverview" aria-label="Øvelse ${idx + 1} af ${s.entries.length}. Vis alle øvelser">${idx + 1} af ${s.entries.length}${icon('chevd')}</button><button class="tn" data-act="move" data-d="1" ${isLast ? 'disabled' : ''} aria-label="Næste øvelse">${icon('chev')}</button></span>
+    <button class="nb-icon" data-act="openMore" aria-label="Flere valg">${icon('dots')}</button>
   </header>
   <dialog class="sheet" id="leave"><div class="sheet-in">
     <h2>Forlad ${esc(p.name)}</h2>
@@ -437,6 +454,7 @@ function session() {
     <div class="ovl">${s.entries.map((e, i) => i === idx ? '' : `<button type="button" class="ov ${i === partner ? 'cur' : ''}" data-act="ssSet" data-i="${i}"><span class="ov-st">${icon('link')}</span><span class="ov-main"><b>${esc(label(e))}</b></span></button>`).join('')}</div>
     <div class="sheet-actions">${partner >= 0 ? '<button type="button" class="btn danger" data-act="ssClear">Fjern superset</button>' : ''}<button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div>
   </div></dialog>
+  ${swapSheet(ex, entry)}
   <dialog class="sheet" id="overview"><div class="sheet-in">
     <h2>${esc(p.name)}, alle øvelser</h2>
     <div class="ovl">${(() => {
@@ -458,6 +476,8 @@ function session() {
 
   <section class="ex">
     <h1 class="ex-name">${code(entry) ? `<span class="code">${esc(code(entry))}</span>` : ''}${esc(entry.name)}</h1>
+    ${partner >= 0 ? `<div class="ssw" role="group" aria-label="Superset, på skift">${[entry, s.entries[partner]].sort((x, y) => s.entries.indexOf(x) - s.entries.indexOf(y)).map(e => { const k = s.entries.indexOf(e), cur = k === idx, tot = Math.max(L.parseTarget(((exById(e.exerciseId)?.variants || {})[s.block] || (exById(e.exerciseId)?.variants || {}).std || {}).text || '').sets || 3, e.sets.length); return `<button class="${cur ? 'on' : ''}" data-act="jump" data-i="${k}" aria-pressed="${cur}"><b>${esc(code(e))}</b><span>${esc(e.name)}</span><small>${e.sets.length} af ${tot} sæt</small></button>`; }).join('')}</div>` : ''}
+    <div class="alts" role="group" aria-label="Variant af øvelsen">${ex.alts?.length ? variantsOf(ex).map(n => `<button type="button" class="chip ${L.normName(n) === L.normName(entry.name) ? 'on' : ''}" data-act="swapTo" data-n="${esc(n)}" aria-pressed="${L.normName(n) === L.normName(entry.name)}">${esc(n)}</button>`).join('') : ''}<button type="button" class="chip swp" data-act="openSwap">${icon('swap')} Udskift</button></div>
     <div class="vars">${(mob ? ['std'] : ['std', 'hyp', 'deload']).map(k => ex.variants?.[k]?.text ? `<div class="v var ${(s.block === k || mob) ? 'on' : ''}"><b>${{ std: mob ? 'Dosis' : 'Hele året', hyp: 'Hypertrofi', deload: 'Deload' }[k]}</b><span>${esc(ex.variants[k].text)}</span></div>` : '').join('')}${pair && pair.first === ex && partner >= 0
       ? `<div class="v"><b>Pause</b><span>Direkte videre til ${esc(code(s.entries[partner]) || s.entries[partner].name)}</span></div>`
       : (() => { const k = pair && partner >= 0 ? pair.first.id : ex.id, std = ex.restSec || 0, today = s.restToday?.[k];
@@ -471,7 +491,6 @@ function session() {
     </div></dialog>
     ${entry.swappedFrom ? `<p class="note-line amber">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `: ${esc(entry.swapNote)}` : ''}</p>` : ''}
     ${target && !goalAi && target.text ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
-    ${partner >= 0 ? `<div class="ssw" role="group" aria-label="Superset, på skift">${[entry, s.entries[partner]].sort((x, y) => s.entries.indexOf(x) - s.entries.indexOf(y)).map(e => { const k = s.entries.indexOf(e), cur = k === idx, tot = Math.max(L.parseTarget(((exById(e.exerciseId)?.variants || {})[s.block] || (exById(e.exerciseId)?.variants || {}).std || {}).text || '').sets || 3, e.sets.length); return `<button class="${cur ? 'on' : ''}" data-act="jump" data-i="${k}" aria-pressed="${cur}"><b>${esc(code(e))}</b><span>${esc(e.name)}</span><small>${e.sets.length} af ${tot} sæt</small></button>`; }).join('')}</div>` : ''}
     ${goalSets.length ? `<div class="goal ${goalAi ? 'ai' : ''}">
       <b class="goal-h">${goalAi ? `Din træner, uge ${target.week ?? L.weekInCycle(absWeek(), data.cycle.length)} (kg × reps)` : 'Mål i dag (kg × reps)'}</b>
       <ol class="goal-l">${goalSets.map((x, i) => `<li><span>Sæt ${i + 1}</span><b>${x.kg ? kgTxt(x.kg) + '×' : ''}${x.reps}</b></li>`).join('')}</ol>
@@ -534,12 +553,9 @@ function session() {
     <dialog class="sheet" id="more">
       <form method="dialog" class="sheet-in">
         <h2>${esc(entry.name)}</h2>
-        <label class="field">Lavede en anden øvelse<input id="swapname" list="libnames" autocorrect="off" spellcheck="false" autocapitalize="words" value="${esc(entry.swappedFrom ? entry.name : '')}" placeholder="Vælg eller skriv"></label><datalist id="libnames">${sortedLib().map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
-        <label class="field">Hvorfor<input id="swapwhy" value="${esc(entry.swapNote)}" placeholder="Valgfrit"></label>
         <div class="sheet-actions">
-          <button class="btn primary" data-act="saveMore" value="save">Gem</button>
+          <button type="button" class="btn primary" data-act="openSwap">${icon('swap')} Udskift øvelsen</button>
           <button class="btn" data-act="skipEx" value="skip">${entry.skipped ? 'Fortryd spring over' : 'Spring øvelsen over'}</button>
-          ${entry.swappedFrom ? '<button class="btn" data-act="undoSwap" value="undo">Fortryd udskiftning</button>' : ''}
           <button type="button" class="btn" data-act="openSsFrom">${icon('link')} ${partner >= 0 ? 'Ret superset' : 'Lav superset'}</button>
           ${ex.id ? `<a class="btn" href="#/program/${p.id}/${ex.id}">Ret øvelsen i programmet</a>` : ''}
           ${p.warmup?.length ? '<a class="btn" href="#/opvarmning">Vis opvarmning</a>' : ''}
@@ -557,8 +573,8 @@ function session() {
     <button class="btn ghost icon" data-act="endrest" aria-label="Stop pausen">${icon('x')}</button>
   </div>` : ''}
   <nav class="exbar">
-    <button class="btn icon" data-act="move" data-d="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Forrige øvelse">${icon('chevl')}</button>
-    ${isLast ? '<button class="btn primary" data-act="finish">Afslut pas</button>' : `<button class="btn primary" data-act="move" data-d="1"><span>Næste</span><small>${esc(label(s.entries[idx + 1]))}</small></button>`}
+    <button class="btn icon" data-act="move" data-d="-1" ${prevI < 0 ? 'disabled' : ''} aria-label="Forrige øvelse">${icon('chevl')}</button>
+    ${isLast ? '<button class="btn primary" data-act="finish">Afslut pas</button>' : `<button class="btn primary" data-act="move" data-d="1"><span>Næste</span><small>${esc(label(s.entries[nextI]))}</small></button>`}
   </nav>`;
 
   // Skriv kg og reps: sættet afkrydses automatisk, når begge er udfyldt (ved Enter/forlad felt, eller kort pause i skrivning).
@@ -610,7 +626,7 @@ function startTick() {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !location.hash.startsWith('#/pas')) return;
   wake();
-  if (rest && rest.until <= Date.now()) { rest = null; localStorage.removeItem('traening.rest'); beep(); toast('Pausen er slut'); if (!busy()) render(); }
+  if (rest && rest.until <= Date.now()) { rest = null; localStorage.removeItem('traening.rest'); toast('Pausen er slut'); if (!busy()) render(); }
   else if (rest && !busy()) render();
 });
 
@@ -623,6 +639,7 @@ acts.done = ({ i }) => {
   const kg = kgRaw || 0;
   const reps = mob ? L.parseTarget(ex.variants?.std?.text || '').repLo || 1 : parseInt(val('reps'), 10);
   if (!reps) return toast('Skriv antal reps', true);
+  unlockAudio(); L.markSet(s);
   entry.sets.push({ kg, reps }); delete entry.draft?.[i]; entry.skipped = undefined; focusNext = true;
   upsert('sessions', s);
   const pr = ex ? pairOf(passById(s.passId), ex) : null;
@@ -704,36 +721,58 @@ acts.ssSet = ({ i }) => {
 acts.ssClear = () => { const s = active(), q = passById(s.passId), a = exById(s.entries[s.cursor || 0].exerciseId); clearLinks(q, [a.id]); acts.closeSheets(); saveProgram(); toast('Superset fjernet'); render(); };
 acts.openOverview = () => $('#overview').showModal();
 acts.closeSheets = () => app.querySelectorAll('dialog[open]').forEach(d => d.close());
-acts.openSwap = () => { $('#more').showModal(); setTimeout(() => $('#swapname')?.focus(), 60); };
+acts.openSwap = () => { acts.closeSheets(); const d = $('#swap'); d.showModal(); document.activeElement?.blur(); };
 acts.jumpClose = ({ i }) => { acts.closeSheets(); acts.jump({ i }); };
 acts.leave = () => { acts.closeSheets(); go('#/'); };
 acts.switchPass = () => { const s = active(); acts.closeSheets(); if (discard(s, `Skift fra ${passById(s.passId)?.name}?`)) go('#/'); };
 acts.rest15 = ({ d }) => { if (!rest) return; rest.until += +d * 1000; localStorage.setItem('traening.rest', JSON.stringify(rest)); render(); };
 acts.why = () => toast('Dobbeltprogression: ramte alle sæt øverste reps sidst, stiger vægten 2,5 kg');
-acts.saveMore = () => {
-  const s = active(), e = s.entries[s.cursor || 0];
-  const name = $('#swapname').value.trim();
-  if (name && name !== e.name) { e.swappedFrom = e.swappedFrom || e.name; e.name = name; }
-  if (e.swappedFrom) e.swapNote = $('#swapwhy').value.trim();
-  upsert('sessions', s); $('#more').close(); toast('Gemt'); render();
-};
 acts.form = ({ v }) => { const s = active(), n = $('#exnote'); if (n) s.entries[s.cursor || 0].note = n.value; s.form = s.form === v ? undefined : v; upsert('sessions', s); render(); };
-acts.move = ({ d }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); s.cursor = Math.max(0, Math.min(s.entries.length - 1, (s.cursor || 0) + +d)); upsert('sessions', s); render(); };
+acts.move = ({ d }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); const j = stepFrom(s, +d); if (j < 0) return; s.cursor = j; upsert('sessions', s); render(); };
 acts.jump = ({ i }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); s.cursor = +i; upsert('sessions', s); render(); };
 acts.skipEx = () => { const s = active(), e = s.entries[s.cursor || 0]; e.skipped = e.skipped ? undefined : true; upsert('sessions', s); render(); };
-// Udskift: lille felt i passet. Gælder kun i dag; fast ændring sker under Program.
-let swapOpen = false;
-acts.swap = () => { swapOpen = !swapOpen; render(); setTimeout(() => $('#swapname')?.focus(), 50); };
-acts.saveSwap = () => {
-  const s = active(), e = s.entries[s.cursor || 0];
-  const name = $('#swapname').value.trim(); if (!name) return toast('Skriv hvilken øvelse du lavede', true);
-  e.swappedFrom = e.swappedFrom || e.name; e.name = name; e.swapNote = $('#swapwhy').value.trim();
-  swapOpen = false; upsert('sessions', s); toast('Udskiftning gemt'); render();
+// ---- Udskift: varianter af en øvelse. Hver variant har egne vægte, mål og noter (historyFor finder dem på navnet).
+const variantsOf = (ex) => [ex.name, ...(ex.alts || [])];
+const lastSetsOf = (ex, n) => (L.normName(n) === L.normName(ex.name) && ex.id ? L.historyFor(data, ex.id, active()?.id, n) : L.historyFor(data, null, active()?.id, n))[0]?.entry.sets || [];
+function swapSheet(ex, entry) {
+  const own = ex.id ? variantsOf(ex) : [entry.name], used = new Set(own.map(L.normName)), grp = L.libFind(data, ex.name)?.grp, mob = L.isMob(ex);
+  const row = (n, tag, rm, hide) => { const s = lastSetsOf(ex, n), on = L.normName(n) === L.normName(entry.name);
+    return `<div class="swr" data-sw="${esc(L.normName(n))}" ${hide ? 'data-more hidden' : ''}><button type="button" class="ov ${on ? 'cur' : ''}" data-act="swapTo" data-n="${esc(n)}"><span class="ov-st">${icon(on ? 'check' : 'swap')}</span><span class="ov-main"><b>${esc(n)}</b><small>${[tag, s.length ? 'Sidst ' + esc(L.fmtSets(s)) : 'Ikke logget endnu'].filter(Boolean).join(' · ')}</small></span></button>${rm ? `<button type="button" class="nb-icon" data-act="altRm" data-n="${esc(n)}" aria-label="Fjern ${esc(n)} fra listen">${icon('x')}</button>` : ''}</div>`; };
+  const lib = sortedLib().filter(x => L.isMob(x) === mob && !used.has(L.normName(x.name))), near = lib.filter(x => grp && x.grp === grp), rest = lib.filter(x => !near.includes(x));
+  return `<dialog class="sheet" id="swap"><div class="sheet-in">
+    <h2>Udskift ${esc(ex.name)}</h2>
+    <label class="field">Søg, eller skriv en ny øvelse<input id="swapq" class="search" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" placeholder="fx Incline Smith Machine"></label>
+    <button type="button" class="btn primary" id="swapnew" data-act="swapNew" hidden></button>
+    <div class="ovl swl"><h3>Dine varianter</h3>${own.map((n, i) => row(n, i ? '' : 'Programmets øvelse', i > 0)).join('')}
+      ${near.length ? `<h3>Samme muskelgruppe</h3>${near.map(x => row(x.name)).join('')}` : ''}<h3 data-more hidden>Resten af biblioteket</h3>${rest.map(x => row(x.name, '', false, true)).join('')}</div>
+    <div class="sheet-actions"><button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div>
+  </div></dialog>`;
+}
+app.addEventListener('input', (ev) => {
+  if (ev.target.id !== 'swapq') return;
+  const raw = ev.target.value.trim(), q = L.normName(raw), rows = [...app.querySelectorAll('#swap .swr')];
+  rows.forEach(r => { r.hidden = q ? !q.split(' ').every(w => r.dataset.sw.includes(w)) : 'more' in r.dataset; });
+  app.querySelectorAll('#swap .swl h3').forEach(h => { h.hidden = !!q || 'more' in h.dataset; });
+  const b = $('#swapnew'); b.hidden = !q || rows.some(r => r.dataset.sw === q); b.textContent = `Opret "${raw}"`;
+});
+acts.swapTo = ({ n }) => {
+  const s = active(), e = s.entries[s.cursor || 0], ex = exById(e.exerciseId), base = ex?.name || e.swappedFrom || e.name;
+  if (L.normName(n) === L.normName(e.name)) return acts.closeSheets();
+  if (e.sets.length && !confirm(`Du har logget ${e.sets.length} sæt som ${e.name}. Skal de flyttes med til ${n}?`)) return;
+  L.setVariant(e, base, n); e.draft = {};
+  const isNew = ex && L.normName(n) !== L.normName(base) && !(ex.alts || []).some(x => L.normName(x) === L.normName(n));
+  if (isNew) (ex.alts ||= []).push(n);
+  acts.closeSheets(); if (isNew) saveProgram(); upsert('sessions', s); toast(`Nu: ${n}`); render();
 };
-acts.undoSwap = () => {
-  const s = active(), e = s.entries[s.cursor || 0];
-  e.name = e.swappedFrom; delete e.swappedFrom; delete e.swapNote;
-  swapOpen = false; upsert('sessions', s); render();
+acts.swapNew = () => {
+  const n = $('#swapq').value.trim(), ex = exById(active().entries[active().cursor || 0].exerciseId); if (!n) return;
+  if (!L.libFind(data, n)) (data.library ||= []).push(L.libNew(data, { name: n, kind: ex?.kind || 'styrke', grp: L.libFind(data, ex?.name)?.grp, std: ex?.variants?.std?.text, hyp: ex?.variants?.hyp?.text, deload: ex?.variants?.deload?.text, dose: ex?.variants?.std?.text, restSec: ex?.restSec }));
+  acts.swapTo({ n });
+};
+acts.altRm = ({ n }) => {
+  const s = active(), ex = exById(s.entries[s.cursor || 0].exerciseId); if (!ex || !confirm(`Fjern ${n} fra dine varianter? Historikken bevares.`)) return;
+  ex.alts = (ex.alts || []).filter(x => x !== n); if (!ex.alts.length) delete ex.alts;
+  acts.closeSheets(); saveProgram(); render();
 };
 acts.finish = () => {
   const s = active();
@@ -743,7 +782,7 @@ acts.finish = () => {
   if (!confirm(`Afslut ${passById(s.passId)?.name}?\n\n${done} af ${s.entries.length} øvelser, ${nSets} sæt, ${vol} kg samlet løftet${mob ? `, mobilitet ${mob} sæt` : ''}.`)) return;
   app.querySelectorAll('dialog[open]').forEach(d => d.close());
   const wBefore = absWeek();
-  s.weekNo ||= wBefore; s.status = 'done'; s.finishedAt = L.now(); upsert('sessions', s);
+  L.stampDone(s, wBefore, data.cycle.length); upsert('sessions', s);
   const wAfter = absWeek();
   acts.endrest(); sessionStorage.setItem('traening.wk', wAfter > wBefore ? String(L.weekInCycle(wBefore, data.cycle.length)) : ''); go('#/faerdig/' + s.id); autoSync();
 };
@@ -753,8 +792,8 @@ const topKg = (sets) => sets.reduce((m, x) => Math.max(m, +x.kg || 0), 0);
 const volOf = (sets) => sets.reduce((m, x) => m + (+x.kg || 0) * (+x.reps || 0), 0);
 const repsOf = (sets) => sets.reduce((m, x) => m + (+x.reps || 0), 0);
 // Én måling pr. logget øvelse, ældst først
-function seriesFor(exId) {
-  return L.historyFor(data, exId).slice().reverse().map(h => ({ h, sets: h.entry.sets, s: h.session }));
+function seriesFor(exId, name) {
+  return (name ? L.historyFor(data, null, null, name) : L.historyFor(data, exId)).slice().reverse().map(h => ({ h, sets: h.entry.sets, s: h.session }));
 }
 const METRICS = { kg: ['Topvægt', 'kg', (p) => topKg(p.sets) || repsOf(p.sets)], e1: ['Est. 1RM', 'kg', (p) => p.sets.reduce((m, x) => Math.max(m, L.e1rm(x.kg, x.reps)), 0)], vol: ['Volumen', 'kg', (p) => volOf(p.sets)] };
 let hMetric = 'kg', hRange = 'alle', hSel = null;
@@ -768,8 +807,8 @@ let hTab = 'ex';
 acts.hTab = ({ t }) => { hTab = t; render(); };
 const durOf = (s) => (s.startedAt && s.finishedAt ? Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) : null);
 const setPills = (sets, max = 99) => sets.slice(0, max).map(x => `<span>${x.kg ? kgTxt(x.kg) + '×' : ''}${x.reps}</span>`).join('') + (sets.length > max ? `<span class="more">+${sets.length - max}</span>` : '');
-function history(exId) {
-  if (exId) return historyDetail(exId);
+function history(exId, name) {
+  if (exId) return historyDetail(exId, name);
   const done = data.sessions.filter(s => s.status === 'done' && !s.deleted);
   const wk = absWeek(), doneWk = done.filter(s => s.weekNo === wk && !s.imported && !L.isMobPass(passById(s.passId)));
   const setsWk = doneWk.reduce((n, s) => n + s.entries.reduce((m, e) => m + e.sets.length, 0), 0);
@@ -809,9 +848,12 @@ function history(exId) {
 acts.hMetric = ({ m }) => { hMetric = m; hSel = null; render(); };
 acts.hRange = ({ r }) => { hRange = r; hSel = null; render(); };
 acts.hPt = ({ i }) => { hSel = +i; render(); };
-function historyDetail(exId) {
+function historyDetail(exId, name) {
   const ex = exById(exId);
-  let ser = seriesFor(exId);
+  const seen = new Map((ex?.alts || []).map(n => [L.normName(n), n]));
+  data.sessions.forEach(s => { if (!s.deleted) s.entries.forEach(e => { if (e.exerciseId === exId && e.swappedFrom && e.sets.length && !seen.has(L.normName(e.name))) seen.set(L.normName(e.name), e.name); }); });
+  const vars = [...seen.values()];
+  let ser = seriesFor(exId, name);
   const noKg = ser.length && ser.every(q => !topKg(q.sets));
   const m = noKg ? { ...METRICS.kg, 1: 'reps' } : METRICS[hMetric];
   let pts = ser.map(q => ({ ...q, v: noKg ? repsOf(q.sets) : m[2](q) })).filter(p => p.v > 0);
@@ -823,7 +865,8 @@ function historyDetail(exId) {
   const lab = (p) => (p.s.date ? fmtDate(p.s.date) : `uge ${p.s.week}`);
   app.innerHTML = `<section class="pad">
     <a class="crumb" href="#/historik">Historik</a>
-    <h1 class="display small">${esc(ex?.name || exId)}</h1>
+    <h1 class="display small">${esc(name || ex?.name || exId)}</h1>
+    ${vars.length ? `<div class="chips alts" role="group" aria-label="Variant">${[ex?.name || exId, ...vars].map((n, i) => `<a class="chip ${(i ? n === name : !name) ? 'on' : ''}" href="#/historik/${esc(exId)}${i ? '/' + encodeURIComponent(n) : ''}">${esc(n)}</a>`).join('')}</div>` : ''}
     ${pts.length ? `<div class="stats two"><div><small>Bedste</small><b>${kgTxt(pts[best].v)} ${unit}</b></div><div><small>Seneste</small><b>${kgTxt(last.v)} ${unit}</b></div><div><small>Siden start</small><b>${pts.length > 1 ? (last.v - first.v > 0 ? '+' : '') + kgTxt(last.v - first.v) : '–'}</b></div><div><small>Logninger</small><b>${pts.length}</b></div></div>` : ''}
     ${noKg ? '' : `<div class="seg" role="group" aria-label="Vis">${Object.entries(METRICS).map(([k, v]) => `<button class="${hMetric === k ? 'on' : ''}" data-act="hMetric" data-m="${k}">${v[0]}</button>`).join('')}</div>`}
     <div class="seg" role="group" aria-label="Periode">${[['8', 'Seneste 8'], ['alle', 'Alle']].map(([k, t]) => `<button class="${hRange === k ? 'on' : ''}" data-act="hRange" data-r="${k}">${t}</button>`).join('')}</div>
@@ -967,11 +1010,13 @@ acts.delact = ({ id }) => { const a = data.activities.find(x => x.id === id); if
 const saveProgram = (libOnly = false) => { if (!libOnly) { touch(data.program); syncActive(); } save(); autoSync(); };
 // Rettes et pas, mens det er i gang, følger det igangværende pas med. Øvelser med loggede sæt eller note forsvinder aldrig.
 function syncActive() {
-  const s = active(), p = s && passById(s.passId); if (!p) return;
+  const s = active(), p = s && passById(s.passId); if (!p) return false;
+  const sig = () => s.entries.map(e => e.exerciseId + '|' + e.name).join('\n'), before = sig();
   const cur = s.entries[s.cursor || 0]?.exerciseId, old = new Map(s.entries.map(e => [e.exerciseId, e]));
-  const list = p.exercises.map(x => { const e = old.get(x.id); old.delete(x.id); if (e && !e.swappedFrom) e.name = x.name; return e || { exerciseId: x.id, name: x.name, sets: [], pauseDone: [], note: '' }; });
+  const list = p.exercises.map(x => { const e = old.get(x.id); old.delete(x.id); if (e && !e.swappedFrom) e.name = x.name; return e || L.newEntry(data, x); });
   s.entries = [...list, ...[...old.values()].filter(e => e.sets.length || e.note)];
-  s.cursor = Math.max(0, s.entries.findIndex(e => e.exerciseId === cur)); touch(s);
+  if (sig() === before) return false;
+  s.cursor = Math.max(0, s.entries.findIndex(e => e.exerciseId === cur)); touch(s); return true;
 }
 function programView(passId, exId) {
   if (passId === 'pauser') { libCat = 'mobilitet'; return go('#/bibliotek'); }
@@ -1333,7 +1378,10 @@ function settings() {
     ${syncBox()}
     <h2 class="h2">Strøm</h2>
     <button class="btn wide tgl ${cfg.wake !== false ? 'on' : ''}" data-act="toggleWake" aria-pressed="${cfg.wake !== false}"><span>Hold skærmen tændt under pas</span><b>${cfg.wake !== false ? 'Til' : 'Fra'}</b></button>
-    <p class="muted">Til som standard, så pause-uret kører og bipper, mens telefonen ligger. Slå fra for at spare strøm.</p>
+    <p class="muted">Til som standard, så pause-uret kan ses, mens telefonen ligger. Slå fra for at spare strøm.</p>
+    <h2 class="h2">Lyd</h2>
+    <button class="btn wide tgl ${cfg.sound !== false ? 'on' : ''}" data-act="toggleSound" aria-pressed="${cfg.sound !== false}"><span>Lyd når pausen slutter</span><b>${cfg.sound !== false ? 'Til' : 'Fra'}</b></button>
+    <p class="muted">${isIOS && !navigator.audioSession ? 'Din iOS-version kan ikke blande lyden, så appen er lydløs.' : 'Bippet blandes med musik og lydbøger. Stopper din lydbog alligevel, så slå lyden fra her. På lydløs høres intet.'}</p>
     <h2 class="h2">Backup</h2>
     <div class="row"><button class="btn" data-act="export">Eksportér JSON</button>
     <label class="btn">Importér JSON<input type="file" id="imp" accept="application/json" hidden></label></div>

@@ -86,6 +86,42 @@ export function historyFor(data, exerciseId, exceptSessionId, name) {
   if (!out.length && name) out = find(e => normName(e.name) === normName(name));
   return out.sort((a, b) => sortKey(b.session) - sortKey(a.session));
 }
+// ---------- Dato, varianter og navigation i et pas ----------
+export const dayOf = (iso) => new Date(iso).toLocaleDateString('sv-SE');
+// Et pas kan være åbnet dage før, det laves. Datoen følger derfor det seneste loggede sæt, ikke åbningen.
+export function markSet(s, at = now()) {
+  const before = s.lastSetAt || s.startedAt;
+  if (!before || new Date(at) - new Date(before) > 4 * 3600e3) s.startedAt = at;
+  s.lastSetAt = at;
+}
+export function stampDone(s, absWeek, len, at = now()) {
+  if (s.lastSetAt) s.date = dayOf(s.lastSetAt);
+  s.weekNo = absWeek; s.week = weekInCycle(absWeek, len); s.status = 'done'; s.finishedAt = at;
+}
+// Varianter: ex.alts = navne, der kan bruges i stedet (fx Smith machine). Den sidst brugte findes i historikken.
+export function lastVariant(data, ex) {
+  let best = null;
+  for (const s of data.sessions) {
+    if (s.deleted || s.status !== 'done') continue;
+    for (const e of s.entries) if (e.exerciseId === ex.id && e.sets.length && (!best || sortKey(s) >= sortKey(best.s))) best = { s, e };
+  }
+  return best?.e.swappedFrom ? (ex.alts || []).find(n => normName(n) === normName(best.e.name)) || null : null;
+}
+export function setVariant(entry, base, name) {
+  if (normName(name) === normName(base)) { entry.name = base; delete entry.swappedFrom; delete entry.swapNote; } else { entry.swappedFrom = base; entry.name = name; }
+}
+export function newEntry(data, ex) {
+  const e = { exerciseId: ex.id, name: ex.name, sets: [], pauseDone: [], note: '' }, v = lastVariant(data, ex);
+  if (v) setVariant(e, ex.name, v);
+  return e;
+}
+// Næste/forrige øvelse. partnerOf(i) = supersettets anden halvdel eller -1. Næste springer over partneren, for den skifter man til i parret.
+export function stepIdx(n, idx, d, partnerOf) {
+  const p = partnerOf(idx); let j = idx + d;
+  if (j === p) j += d;
+  if (j < 0 || j >= n) return p === idx + d ? p : -1;
+  const q = partnerOf(j); return d < 0 && q >= 0 && q < j ? q : j;
+}
 export const sortKey = (s) => (s.date ? toDate(s.date).getTime() : 0) + (s.week || 0);
 
 /**

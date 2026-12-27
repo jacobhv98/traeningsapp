@@ -659,3 +659,16 @@ button, a, .mc, .chip, input, select, textarea { touch-action: manipulation; }
 .kt td:last-child, .kt th:last-child { padding-right: 0; } .kt td:nth-child(2) { color: var(--sec); }
 .kt thead th { font-size: 12.5px; color: var(--sec); font-weight: 700; } .kt tbody th { font-weight: 800; }
 .kn { font-size: 13px; line-height: 1.45; color: var(--sec); margin: 12px 0 0; }
+
+/* v32: udskift, små pile og superset-skifter */
+.tnav { display: inline-flex; align-items: center; }
+.tn { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 14px; background: none; color: var(--acc); cursor: pointer; }
+.tn:disabled { opacity: .25; } .tn .i { width: 24px; height: 24px; } .tnav .tb.mid { padding: 0 8px; white-space: nowrap; }
+.alts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; } .alts .chip { text-decoration: none; text-align: left; padding-top: 6px; padding-bottom: 6px; border-radius: 16px; }
+.alts .chip.on { background: var(--acc); color: var(--ink); border-color: var(--acc); } .alts .swp { color: var(--acc); }
+.swr { display: flex; align-items: center; gap: 4px; } .swr[hidden] { display: none; } .swr .ov { flex: 1; min-width: 0; } .swr .ov-main b { overflow-wrap: anywhere; }
+.swl { gap: 8px; max-height: 48vh; } .swl h3 { margin: 8px 0 0; font-size: 13px; color: var(--sec); }
+#swapnew[hidden] { display: none; } #swapq { font-size: 16px; }
+.ssw { position: sticky; top: calc(60px + env(safe-area-inset-top)); z-index: 3; margin: 6px -6px 8px; padding: 6px; background: var(--bg); border-radius: 0 0 18px 18px; }
+.ssw button { min-height: 72px; } .ssw button b { font-size: 14px; } .ssw button span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ssw button.on { border-width: 2px; border-color: var(--purple); }
