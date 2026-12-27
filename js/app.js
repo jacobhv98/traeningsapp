@@ -163,16 +163,20 @@ const kostLogs = () => [...(ernaeringCache()?.d?.kostlog || [])].sort((a, b) => 
 function kostView(dato) {
   const logs = kostLogs(), k = logs.find(x => x.dato === dato) || logs[0];
   if (!k) { app.innerHTML = `<section class="pad"><a class="crumb" href="#/ernaering">Ernæring</a><h1 class="display">Kostnoter</h1><div class="empty"><b>Ingen noter endnu</b><p>Bed din personlige træner om en kostanalyse.</p></div></section>`; return; }
-  const plain = (a) => `<ul class="nplain">${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
-  const pairs = (a) => `<ul class="nl more">${a.map(x => `<li><b>${esc(x.navn)}</b><span>${esc(x.hvorfor)}</span>${x.varer ? `<span class="kv">${esc(x.varer)}</span>` : ''}</li>`).join('')}</ul>`;
-  app.innerHTML = `<section class="pad kost"><a class="crumb" href="#/ernaering">Ernæring</a><h1 class="display">Kostnoter</h1>
-    <p class="nupd">${dkDato(k.dato)}. ${esc(k.periode || '')}</p>
-    ${nutCard('check', 'De 5 vigtigste', 'For fedttab og muskler', `<ol class="nstep">${k.vigtigst.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`, true)}
-    ${nutCard('leaf', 'Mod sult og overspisning', 'Madvarer og råd, der holder dig mæt', `<h4 class="nh more">Mætter mest</h4>${pairs(k.sult.madvarer)}<h4 class="nh">Råd</h4>${plain(k.sult.raad)}${k.sult.kilde ? `<small class="nsrc">Kilde: ${esc(k.sult.kilde)}</small>` : ''}`)}
-    ${nutCard('check', 'Bliv ved med at spise', 'I samme mængder', plain(k.behold))}
-    ${nutCard('leaf', 'Det mangler du', 'Hvorfor, og billige madvarer', pairs(k.mangler))}
-    ${nutCard('list', 'Spis mindre af', 'Det fylder for meget', plain(k.mindre))}
-    ${(k.udfordringer || []).map(u => nutCard('wave', esc(u.titel), 'Dit spørgsmål', plain(u.punkter))).join('')}
+  // Ét sammenhængende dokument med nummererede afsnit, samme opsætning som kostanalysen i chatten.
+  let n = 0;
+  const afsnit = (titel, body) => `<h2 class="kh">${++n}. ${titel}</h2>${body}`;
+  const punkter = (a) => `<ul class="kl">${a.map(x => `<li>${typeof x === 'string' ? esc(x) : `<b>${esc(x.navn)}:</b> ${esc(x.hvorfor)}`}</li>`).join('')}</ul>`;
+  const tabel = (a) => `<table class="kt"><thead><tr><th>Mangler</th><th>Derfor</th><th>Madvarer</th></tr></thead><tbody>${a.map(x => `<tr><th scope="row">${esc(x.navn)}</th><td>${esc(x.hvorfor)}</td><td>${esc(x.varer)}</td></tr>`).join('')}</tbody></table>`;
+  app.innerHTML = `<section class="pad kost"><a class="crumb" href="#/ernaering">Ernæring</a><h1 class="display small">${esc(k.titel)}</h1>
+    <p class="nupd">${dkDato(k.dato)} · ${esc(k.periode || '')}</p>
+    ${afsnit('De 5 vigtigste', `<ol class="kl">${k.vigtigst.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`)}
+    ${afsnit('Mod sult og overspisning', `<h3 class="ku">Mætter mest</h3>${punkter(k.sult.madvarer)}<h3 class="ku">Råd</h3>${punkter(k.sult.raad)}${k.sult.kilde ? `<p class="kn">Kilde: ${esc(k.sult.kilde)}</p>` : ''}`)}
+    ${afsnit('Bliv ved med at spise', punkter(k.behold))}
+    ${afsnit('Det mangler du', tabel(k.mangler))}
+    ${afsnit('Spis mindre af', punkter(k.mindre))}
+    ${(k.udfordringer || []).map(u => afsnit(esc(u.titel), punkter(u.punkter))).join('')}
+    ${k.note ? `<p class="kn"><b>Om tallene:</b> ${esc(k.note)}</p>` : ''}
     ${logs.length > 1 ? `<h2 class="h2">Tidligere</h2><div class="menu">${logs.filter(x => x !== k).map(x => `<a class="mi" href="#/ernaering/kost/${esc(x.dato)}"><span class="mi-main"><b>${esc(x.titel)}</b><small>${dkDato(x.dato)}</small></span><span class="mi-go">${icon('chev')}</span></a>`).join('')}</div>` : ''}
   </section>`;
   fetchErnaering().then(ok => { if (ok && location.hash.startsWith('#/ernaering') && !busy()) render(); });
@@ -228,7 +232,7 @@ function home() {
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v30';
+const APP_VERSION = 'v31';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;

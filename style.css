@@ -650,6 +650,12 @@ button, a, .mc, .chip, input, select, textarea { touch-action: manipulation; }
 .oldnotes li:first-child { border-top: 0; }
 .oldnotes p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Kostnoter */
-.kost .nl li { padding: 4px 0 4px 10px; margin-bottom: 4px; } .kost .nl li b, .kost .nl li b + span { display: inline; } .kost .nl li b::after { content: ': '; }
-.kost .nplain li, .kost .nstep li { padding-top: 5px; padding-bottom: 5px; }
-.nl li .kv { margin-top: 3px; color: var(--text); }
+.kh { font-size: 20px; line-height: 1.25; font-weight: 800; letter-spacing: -.02em; margin: 26px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
+.ku { font-size: 15px; font-weight: 800; margin: 14px 0 4px; }
+.kl { margin: 0; padding-left: 22px; font-size: 15px; line-height: 1.45; } ul.kl { list-style: disc; } ol.kl { list-style: decimal; }
+.kl li { padding: 2.5px 0 2.5px 2px; } .kl li::marker { color: var(--acc); font-weight: 700; }
+.kt { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.4; }
+.kt th, .kt td { text-align: left; vertical-align: top; padding: 9px 10px 9px 0; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
+.kt td:last-child, .kt th:last-child { padding-right: 0; } .kt td:nth-child(2) { color: var(--sec); }
+.kt thead th { font-size: 12.5px; color: var(--sec); font-weight: 700; } .kt tbody th { font-weight: 800; }
+.kn { font-size: 13px; line-height: 1.45; color: var(--sec); margin: 12px 0 0; }
