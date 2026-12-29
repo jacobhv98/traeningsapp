@@ -144,7 +144,8 @@ function ernaeringView(sub, dato) {
     fetchErnaering(true).then(ok => { if (ok && location.hash.startsWith('#/ernaering')) render(); });
     return;
   }
-  if (sub === 'kost') return kostView(dato);
+  if (sub === 'kost' && dato) return kostView(dato);
+  const kl = kostLogs(), k0 = kl[0];
   const li = (arr, cls) => `<ul class="nl ${cls}">${arr.map(x => `<li><b>${esc(x.navn)}</b><span>${esc(x.hvorfor)}</span></li>`).join('')}</ul>`;
   const s = d.systemer, m = d.mindfulness || [];
   const anb = `<p>${esc(d.anbefaling.tekst)}</p>
@@ -158,8 +159,8 @@ function ernaeringView(sub, dato) {
   const mind = m.map((x, i) => nutCard('wave', `${i + 1}. ${esc(x.navn)}`, esc(x.hvornaar), `<ol class="nstep">${x.trin.map(t => `<li>${esc(t)}</li>`).join('')}</ol><small class="nsrc">Kilde: ${esc(x.kilde)}</small>`).replace('class="gd nut"', `class="gd nut inner" id="mind${i}"`)).join('');
   app.innerHTML = `<section class="pad"><h1 class="display">Ernæring</h1>
     <p class="nupd">Opdateret ${dkDato(d.updatedAt)}</p>
+    ${k0 ? nutCard('list', 'Ernæringsdata', `Kostanalyse ${dkDato(k0.dato)}`, `<p class="nupd">${esc(k0.titel)} · ${esc(k0.periode || '')}</p>${kostBody(k0, kl)}`, sub === 'kost').replace('class="gd nut"', 'class="gd nut kost" id="kostdata"') : ''}
     <div class="trang"><div><b>Trang nu?</b><span>Observer den, sæt 15 minutter på, og gå i seng, hvis du er træt.</span></div><button class="btn" data-act="trang">Vis trin</button></div>
-    ${kostLogs().length ? `<div class="menu"><a class="mi" href="#/ernaering/kost"><span class="mi-ic">${icon('list')}</span><span class="mi-main"><b>Kostnoter</b><small>Hvad du skal spise mere og mindre af</small></span><span class="mi-go">${icon('chev')}</span></a></div>` : ''}
     ${nutCard('leaf', 'Anbefaling', esc(d.anbefaling.titel), anb, true)}
     ${nutCard('list', 'Mine systemer', 'Fem faste regler mod cravings', sys)}
     <details class="gd nut" id="mindsec"><summary><span class="pz-ic">${icon('wave')}</span><span class="pz-main"><b>Top 5 mindfulness</b><span>Når trangen kommer</span></span><span class="pz-open">${icon('chevd')}</span></summary><div class="pz-body">${mind}</div></details>
@@ -170,16 +171,13 @@ acts.trang = () => { const sec = $('#mindsec'), first = $('#mind0'); if (sec) se
 
 // ---------------- Kostnoter (underside af Ernæring, ét indlæg pr. dato i kostlog) ----------------
 const kostLogs = () => [...(ernaeringCache()?.d?.kostlog || [])].sort((a, b) => b.dato.localeCompare(a.dato));
-function kostView(dato) {
-  const logs = kostLogs(), k = logs.find(x => x.dato === dato) || logs[0];
-  if (!k) { app.innerHTML = `<section class="pad"><a class="crumb" href="#/ernaering">Ernæring</a><h1 class="display">Kostnoter</h1><div class="empty"><b>Ingen noter endnu</b><p>Bed din personlige træner om en kostanalyse.</p></div></section>`; return; }
+function kostBody(k, logs) {
   // Ét sammenhængende dokument med nummererede afsnit, samme opsætning som kostanalysen i chatten.
   let n = 0;
   const afsnit = (titel, body) => `<h2 class="kh">${++n}. ${titel}</h2>${body}`;
   const punkter = (a) => `<ul class="kl">${a.map(x => `<li>${typeof x === 'string' ? esc(x) : `<b>${esc(x.navn)}:</b> ${esc(x.hvorfor)}`}</li>`).join('')}</ul>`;
   const tabel = (a) => `<table class="kt"><thead><tr><th>Mangler</th><th>Derfor</th><th>Madvarer</th></tr></thead><tbody>${a.map(x => `<tr><th scope="row">${esc(x.navn)}</th><td>${esc(x.hvorfor)}</td><td>${esc(x.varer)}</td></tr>`).join('')}</tbody></table>`;
-  app.innerHTML = `<section class="pad kost"><a class="crumb" href="#/ernaering">Ernæring</a><h1 class="display small">${esc(k.titel)}</h1>
-    <p class="nupd">${dkDato(k.dato)} · ${esc(k.periode || '')}</p>
+  return `
     ${afsnit('De 5 vigtigste', `<ol class="kl">${k.vigtigst.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`)}
     ${afsnit('Mod sult og overspisning', `<h3 class="ku">Mætter mest</h3>${punkter(k.sult.madvarer)}<h3 class="ku">Råd</h3>${punkter(k.sult.raad)}${k.sult.kilde ? `<p class="kn">Kilde: ${esc(k.sult.kilde)}</p>` : ''}`)}
     ${afsnit('Bliv ved med at spise', punkter(k.behold))}
@@ -188,8 +186,14 @@ function kostView(dato) {
     ${(k.udfordringer || []).map(u => afsnit(esc(u.titel), punkter(u.punkter))).join('')}
     ${k.note ? `<p class="kn"><b>Om tallene:</b> ${esc(k.note)}</p>` : ''}
     ${logs.length > 1 ? `<h2 class="h2">Tidligere</h2><div class="menu">${logs.filter(x => x !== k).map(x => `<a class="mi" href="#/ernaering/kost/${esc(x.dato)}"><span class="mi-main"><b>${esc(x.titel)}</b><small>${dkDato(x.dato)}</small></span><span class="mi-go">${icon('chev')}</span></a>`).join('')}</div>` : ''}
-  </section>`;
-  fetchErnaering().then(ok => { if (ok && location.hash.startsWith('#/ernaering') && !busy()) render(); });
+`;
+}
+// Kun ældre noter har deres egen side. Den nyeste ligger i kassen "Ernæringsdata" øverst på Ernæring.
+function kostView(dato) {
+  const logs = kostLogs(), k = logs.find(x => x.dato === dato) || logs[0];
+  if (!k) { app.innerHTML = `<section class="pad"><a class="crumb" href="#/ernaering">Ernæring</a><h1 class="display">Kostnoter</h1><div class="empty"><b>Ingen noter endnu</b><p>Bed din personlige træner om en kostanalyse.</p></div></section>`; return; }
+  app.innerHTML = `<section class="pad kost"><a class="crumb" href="#/ernaering">Ernæring</a><h1 class="display small">${esc(k.titel)}</h1>
+    <p class="nupd">${dkDato(k.dato)} · ${esc(k.periode || '')}</p>${kostBody(k, logs)}</section>`;
 }
 
 // ---------------- Hjem ----------------
@@ -242,7 +246,7 @@ function home() {
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v32';
+const APP_VERSION = 'v33';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;
