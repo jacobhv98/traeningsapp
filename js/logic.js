@@ -25,16 +25,35 @@ export function currentWeek(cycle, dateStr = today()) {
 // Pas, der tæller i ugen: mobilitetsprogrammer og tomme pas holder ikke ugen tilbage.
 export const isMobPass = (p) => p?.type === 'mobilitet';
 export const weekPasses = (data) => data.program.passes.filter(p => !isMobPass(p) && p.exercises.length);
+// Tæller passet som gennemført i træningsuge w? Bruges af både ugeberegningen og forsiden, så de aldrig er uenige.
+// Er ugen sat i hånden, tæller kun pas afsluttet fra den dag (så en uge kan laves om).
+export function countsIn(data, s, w) {
+  const o = data.cycle.weekOverride, last = s.finishedAt ? dayOf(s.finishedAt) : s.date;
+  return !s.deleted && !s.imported && s.status === 'done' && s.weekNo === w && (!o || !last || last >= o.setOn);
+}
+// Den nåede uge gemmes (cycle.reached), så et nyt pas i programmet ikke gør gamle uger ufærdige igen. Gælder kun, til ugen sættes i hånden.
+const overrideKey = (c) => (c.weekOverride ? `${c.weekOverride.week}|${c.weekOverride.setOn}` : '');
 export function trainingAbsWeek(data) {
   const c = data.cycle, ids = weekPasses(data).map(p => p.id);
-  const base = c.weekOverride ? { abs: c.weekOverride.week, since: c.weekOverride.setOn } : { abs: 1, since: c.startDate };
-  let w = base.abs;
+  let w = Math.max(c.weekOverride?.week || 1, c.reached?.from === overrideKey(c) ? c.reached.abs : 0);
   if (!ids.length) return w;
   for (let guard = 0; guard < 400; guard++) {
-    const done = new Set(data.sessions.filter(x => !x.deleted && !x.imported && x.status === 'done' && x.weekNo === w && (!c.weekOverride || !x.date || x.date >= base.since)).map(x => x.passId));
+    const done = new Set(data.sessions.filter(x => countsIn(data, x, w)).map(x => x.passId));
     if (ids.every(id => done.has(id))) w++; else break;
   }
   return w;
+}
+export function markReached(data) {
+  const c = data.cycle, abs = trainingAbsWeek(data);
+  if (abs <= Math.max(c.weekOverride?.week || 1, c.reached?.from === overrideKey(c) ? c.reached.abs : 0)) return false;
+  c.reached = { abs, from: overrideKey(c) }; return true;
+}
+// Ret ugen i hånden (1..length). Vælges den uge, man allerede er i, sker der intet. Cyklussens nummer bevares.
+export function setWeek(data, week, day = today()) {
+  const c = data.cycle, len = c.length || 8, cur = trainingAbsWeek(data);
+  if (weekInCycle(cur, len) === week) return false;
+  c.weekOverride = { week: Math.floor((cur - 1) / len) * len + week, setOn: day }; delete c.reached;
+  return true;
 }
 export const weekInCycle = (abs, len = 8) => ((abs - 1) % (len || 8)) + 1;
 export function activeBlock(cycle, week) {
@@ -93,6 +112,12 @@ export function markSet(s, at = now()) {
   const before = s.lastSetAt || s.startedAt;
   if (!before || new Date(at) - new Date(before) > 4 * 3600e3) s.startedAt = at;
   s.lastSetAt = at;
+}
+// Varighed i minutter. Afsluttes passet først længe efter seneste sæt (glemt åbent), regnes der til seneste sæt.
+export function minsOf(s) {
+  if (!s.startedAt || !s.finishedAt) return null;
+  const fin = new Date(s.finishedAt), last = s.lastSetAt ? new Date(s.lastSetAt) : fin;
+  return Math.max(1, Math.round(((fin - last > 3600e3 ? last : fin) - new Date(s.startedAt)) / 60000));
 }
 export function stampDone(s, absWeek, len, at = now()) {
   if (s.lastSetAt) s.date = dayOf(s.lastSetAt);
@@ -324,7 +349,7 @@ export function toCsv(d) {
         sets.push(row([s.date, s.weekNo, s.week, s.block, s.passId, passName(s.passId), e.exerciseId, e.name, e.swappedFrom, i + 1, x.kg, x.reps, r1(e1rm(+x.kg, +x.reps)), Math.round(v), e.pauseDone?.[i] ?? '', i === 0 ? (e.mobDone ?? '') : '', i === 0 ? e.note : '', i === 0 ? s.note : '', kilde, s.id])); });
     }
     const wu = (s.warmupDone || []).filter(Boolean).length, wuTot = d.program.passes.find(p => p.id === s.passId)?.warmup?.length || '';
-    const mins = s.startedAt && s.finishedAt ? Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) : '';
+    const mins = minsOf(s) ?? '';
     sess.push(row([s.id, s.date, s.startedAt, s.finishedAt, mins, s.passId, passName(s.passId), s.weekNo, s.week, s.block, logged, nSets, Math.round(vol), s.imported ? '' : wu, s.imported ? '' : wuTot, s.warmupSkipped ? 'ja' : '', mob || '', s.note, kilde, s.form || '']));
   }
   const acts = [row(['dato', 'type', 'minutter', 'km', 'tempo_min_pr_km', 'kcal', 'gns_puls', 'note', 'id'])];
@@ -358,7 +383,8 @@ export function parseActivity(t) {
   let m;
   if ((m = s.match(/(\d+(?:[.,]\d+)?)\s*km\b/))) out.km = num(m[1]);
   if ((m = s.match(/(\d+(?:[.,]\d+)?)\s*(?:min\b|minutter)/))) out.minutes = Math.round(num(m[1]));
-  else if ((m = s.match(/(\d+(?:[.,]\d+)?)\s*(?:t\b|time\b|timer\b)/))) out.minutes = Math.round(num(m[1]) * 60);
+  if ((m = s.match(/(\d+)\s*(?:t|time|timer)\s*(?:og\s*)?(\d+)\s*(?:min\b|minutter)/))) out.minutes = +m[1] * 60 + +m[2];
+  else if (!out.minutes && (m = s.match(/(\d+(?:[.,]\d+)?)\s*(?:t\b|time\b|timer\b)/))) out.minutes = Math.round(num(m[1]) * 60);
   if ((m = s.match(/(\d{2,4})\s*kcal/))) out.kcal = +m[1];
   if ((m = s.match(/puls\D{0,6}(\d{2,3})|(\d{2,3})\s*bpm/))) out.hr = +(m[1] || m[2]);
   return out;

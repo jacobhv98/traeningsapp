@@ -1,4 +1,4 @@
-import { data, cfg, save, saveCfg, upsert, touch, sync, replaceData, runSync, syncStatus, onSyncStatus, fetchErnaering, ernaeringCache } from './store.js';
+import { data, cfg, save, saveCfg, upsert, touch, sync, replaceData, runSync, syncStatus, onSyncStatus, onExternal, fetchErnaering, ernaeringCache } from './store.js';
 import * as L from './logic.js';
 
 const $ = (s) => document.querySelector(s);
@@ -39,10 +39,18 @@ const partnerIdx = (s, i) => {
   const p = passById(s.passId), x = p && exById(s.entries[i]?.exerciseId), pr = x && pairOf(p, x); if (!pr) return -1;
   const o = pr.first === x ? pr.second : pr.first; return s.entries.findIndex(e => e.exerciseId === o.id);
 };
+// Pausen i et superset hører til parret: dagens valg ligger på første øvelse, standarden på den anden.
+const restInfo = (s, x) => {
+  const q = passById(s.passId), pr = x && q ? pairOf(q, x) : null, both = pr && [pr.first, pr.second].every(o => s.entries.some(e => e.exerciseId === o.id)), t = both ? pr.second : x;
+  return { key: both ? pr.first.id : x?.id, std: t?.restSec || 0, why: t?.restWhy || '' };
+};
+const saveRest = () => { try { localStorage.setItem('traening.rest', JSON.stringify(rest)); } catch {} };
 const stepFrom = (s, d) => L.stepIdx(s.entries.length, s.cursor || 0, d, (i) => partnerIdx(s, i));
 const exById = (id) => { for (const p of data.program.passes) for (const e of p.exercises) if (e.id === id) return e; return null; };
 const active = () => data.sessions.find(s => s.status === 'active' && !s.deleted);
 const absWeek = () => L.trainingAbsWeek(data);
+// Gem den nåede uge. Kaldes ved afslutning og efter en vellykket synk, så en gammel telefon aldrig overskriver skyens uge.
+const keepWeek = () => { if (L.markReached(data)) { touch(data.cycle); save(); } };
 const week = () => L.weekInCycle(absWeek(), data.cycle.length);
 const block = () => L.activeBlock(data.cycle, week());
 
@@ -74,8 +82,8 @@ function render() {
   clearInterval(tick); tick = null;
   const newPage = location.hash !== lastHash; lastHash = location.hash;
   if (!location.hash.startsWith('#/bibliotek/ny')) sessionStorage.removeItem('lib.to');
-  if (newPage) focusNext = true;
-  const [name, ...args] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  if (newPage) { focusNext = true; editAct = null; hSel = null; }
+  const [name, ...args] = location.hash.replace(/^#\/?/, '').split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } });
   // Samme side tegnes om: husk åbne kort og scroll-position, så intet hopper.
   const sig = (d) => d.className + '|' + (d.querySelector('summary')?.textContent.trim().slice(0, 40) || '');
   const keepOpen = newPage ? [] : [...app.querySelectorAll('details[open]')].map(sig), y = window.scrollY;
@@ -91,6 +99,8 @@ function render() {
   if (newPage) window.scrollTo(0, 0);
 }
 const go =(h) => { if (location.hash === h) render(); else location.hash = h; };
+// Findes siden ikke længere, erstattes den i historikken. Ellers låser tilbage-knappen.
+const redirect = (h) => { if (location.hash === h) render(); else location.replace(h); };
 window.addEventListener('hashchange', render);
 
 // Én klik-handler for hele appen: data-act="navn" + data-* som argumenter
@@ -102,18 +112,18 @@ app.addEventListener('click', (ev) => {
 
 // ---------------- Afslutning ----------------
 function doneView(id) {
-  const s = data.sessions.find(x => x.id === id); if (!s) return go('#/');
+  const s = data.sessions.find(x => x.id === id); if (!s) return redirect('#/');
   const p = passById(s.passId);
   const nSets = s.entries.reduce((n, e) => n + e.sets.length, 0), vol = Math.round(s.entries.reduce((n, e) => n + e.sets.reduce((m, x) => m + (+x.kg || 0) * (+x.reps || 0), 0), 0));
   const mob = s.entries.reduce((n, e) => n + (e.mobDone || 0), 0);
-  const mins = s.startedAt && s.finishedAt ? Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) : null;
+  const mins = L.minsOf(s);
   const prs = s.entries.map(e => { const prior = L.historyFor(data, e.swappedFrom ? null : e.exerciseId, s.id, e.name).reduce((m, h) => Math.max(m, ...h.entry.sets.map(x => L.e1rm(x.kg, x.reps))), 0); const now = e.sets.reduce((m, x) => Math.max(m, L.e1rm(x.kg, x.reps)), 0); return prior > 0 && now > prior ? e.name : null; }).filter(Boolean);
   const wk = sessionStorage.getItem('traening.wk');
   app.innerHTML = `<section class="pad fin"><div class="fin-ic">${icon('check')}</div><h1 class="display">${esc(p?.name || 'Pas')} er gemt</h1>
     ${wk ? `<p class="fin-wk">Uge ${wk} er færdig. Næste uge er klar.</p>` : ''}
     <div class="stats two"><div><small>Sæt</small><b>${nSets}</b></div><div><small>Samlet løftet</small><b>${vol} kg</b></div><div><small>Tid</small><b>${mins ? mins + ' min' : '–'}</b></div><div><small>Mobilitet</small><b>${mob ? mob + ' sæt' : '–'}</b></div></div>
     ${prs.length ? `<h2 class="h2">Nye rekorder</h2><div class="hcards">${prs.map(n => `<div class="hcard slim"><div class="hc-top"><b>${esc(n)}</b><span class="pill up">PR</span></div></div>`).join('')}</div>` : ''}
-    ${(() => { const aw = absWeek(), nx = L.weekPasses(data).find(q => !data.sessions.some(x => x.passId === q.id && x.status === 'done' && !x.deleted && !x.imported && x.weekNo === aw));
+    ${(() => { const aw = absWeek(), nx = L.weekPasses(data).find(q => !data.sessions.some(x => x.passId === q.id && L.countsIn(data, x, aw)));
       return nx ? `<p class="fin-next">Næste pas: <b>${esc(nx.id)} ${esc(nx.name)}</b></p>` : ''; })()}
     <div class="syncline">${syncChip()}</div>
     <a class="btn primary wide" href="#/">Tilbage til forsiden</a>
@@ -146,22 +156,22 @@ function ernaeringView(sub, dato) {
   }
   if (sub === 'kost' && dato) return kostView(dato);
   const kl = kostLogs(), k0 = kl[0];
-  const li = (arr, cls) => `<ul class="nl ${cls}">${arr.map(x => `<li><b>${esc(x.navn)}</b><span>${esc(x.hvorfor)}</span></li>`).join('')}</ul>`;
-  const s = d.systemer, m = d.mindfulness || [];
-  const anb = `<p>${esc(d.anbefaling.tekst)}</p>
-    <div class="nmal">${(d.anbefaling.mål || []).map(x => `<div><small>${esc(x.label)}</small><b>${esc(x.vaerdi)}</b></div>`).join('')}</div>
+  const li = (arr, cls) => `<ul class="nl ${cls}">${(arr || []).map(x => `<li><b>${esc(x.navn)}</b><span>${esc(x.hvorfor)}</span></li>`).join('')}</ul>`;
+  const s = d.systemer || {}, m = d.mindfulness || [], an = d.anbefaling || {}, sn = s.naarSnacksulten || {};
+  const anb = `<p>${esc(an.tekst)}</p>
+    <div class="nmal">${(an.mål || []).map(x => `<div><small>${esc(x.label)}</small><b>${esc(x.vaerdi)}</b></div>`).join('')}</div>
     <h4 class="nh more">Spis mere</h4>${li(d.spisMere, 'more')}
     <h4 class="nh less">Undgå</h4>${li(d.undgaa, 'less')}`;
-  const sys = `<ol class="nsys">${s.top5.map(x => `<li><b>${esc(x.titel)}</b><span>${esc(x.tekst)}</span></li>`).join('')}</ol>
-    <h4 class="nh">Når jeg er snacksulten</h4><p>${esc(s.naarSnacksulten.test)}</p>
-    <p class="nlead">Vælg én, i en skål, ved bordet:</p><ul class="nplain">${s.naarSnacksulten.valg.map(v => `<li>${esc(v)}</li>`).join('')}</ul>
+  const sys = `<ol class="nsys">${(s.top5 || []).map(x => `<li><b>${esc(x.titel)}</b><span>${esc(x.tekst)}</span></li>`).join('')}</ol>
+    <h4 class="nh">Når jeg er snacksulten</h4><p>${esc(sn.test)}</p>
+    <p class="nlead">Vælg én, i en skål, ved bordet:</p><ul class="nplain">${(sn.valg || []).map(v => `<li>${esc(v)}</li>`).join('')}</ul>
     <h4 class="nh">Efter et fald</h4><p>${esc(s.efterFald)}</p>`;
-  const mind = m.map((x, i) => nutCard('wave', `${i + 1}. ${esc(x.navn)}`, esc(x.hvornaar), `<ol class="nstep">${x.trin.map(t => `<li>${esc(t)}</li>`).join('')}</ol><small class="nsrc">Kilde: ${esc(x.kilde)}</small>`).replace('class="gd nut"', `class="gd nut inner" id="mind${i}"`)).join('');
+  const mind = m.map((x, i) => nutCard('wave', `${i + 1}. ${esc(x.navn)}`, esc(x.hvornaar), `<ol class="nstep">${(x.trin || []).map(t => `<li>${esc(t)}</li>`).join('')}</ol><small class="nsrc">Kilde: ${esc(x.kilde)}</small>`).replace('class="gd nut"', `class="gd nut inner" id="mind${i}"`)).join('');
   app.innerHTML = `<section class="pad"><h1 class="display">Ernæring</h1>
     <p class="nupd">Opdateret ${dkDato(d.updatedAt)}</p>
     ${k0 ? nutCard('list', 'Ernæringsdata', `Kostanalyse ${dkDato(k0.dato)}`, `<p class="nupd">${esc(k0.titel)} · ${esc(k0.periode || '')}</p>${kostBody(k0, kl)}`, sub === 'kost').replace('class="gd nut"', 'class="gd nut kost" id="kostdata"') : ''}
     <div class="trang"><div><b>Trang nu?</b><span>Observer den, sæt 15 minutter på, og gå i seng, hvis du er træt.</span></div><button class="btn" data-act="trang">Vis trin</button></div>
-    ${nutCard('leaf', 'Anbefaling', esc(d.anbefaling.titel), anb, true)}
+    ${nutCard('leaf', 'Anbefaling', esc(an.titel), anb, true)}
     ${nutCard('list', 'Mine systemer', 'Fem faste regler mod cravings', sys)}
     <details class="gd nut" id="mindsec"><summary><span class="pz-ic">${icon('wave')}</span><span class="pz-main"><b>Top 5 mindfulness</b><span>Når trangen kommer</span></span><span class="pz-open">${icon('chevd')}</span></summary><div class="pz-body">${mind}</div></details>
   </section>`;
@@ -170,16 +180,16 @@ function ernaeringView(sub, dato) {
 acts.trang = () => { const sec = $('#mindsec'), first = $('#mind0'); if (sec) sec.open = true; if (first) { first.open = true; first.scrollIntoView({ block: 'center' }); } };
 
 // ---------------- Kostnoter (underside af Ernæring, ét indlæg pr. dato i kostlog) ----------------
-const kostLogs = () => [...(ernaeringCache()?.d?.kostlog || [])].sort((a, b) => b.dato.localeCompare(a.dato));
+const kostLogs = () => [...(ernaeringCache()?.d?.kostlog || [])].sort((a, b) => String(b.dato || '').localeCompare(String(a.dato || '')));
 function kostBody(k, logs) {
   // Ét sammenhængende dokument med nummererede afsnit, samme opsætning som kostanalysen i chatten.
   let n = 0;
   const afsnit = (titel, body) => `<h2 class="kh">${++n}. ${titel}</h2>${body}`;
-  const punkter = (a) => `<ul class="kl">${a.map(x => `<li>${typeof x === 'string' ? esc(x) : `<b>${esc(x.navn)}:</b> ${esc(x.hvorfor)}`}</li>`).join('')}</ul>`;
-  const tabel = (a) => `<table class="kt"><thead><tr><th>Mangler</th><th>Derfor</th><th>Madvarer</th></tr></thead><tbody>${a.map(x => `<tr><th scope="row">${esc(x.navn)}</th><td>${esc(x.hvorfor)}</td><td>${esc(x.varer)}</td></tr>`).join('')}</tbody></table>`;
+  const sult = k.sult || {}, punkter = (a) => `<ul class="kl">${(a || []).map(x => `<li>${typeof x === 'string' ? esc(x) : `<b>${esc(x.navn)}:</b> ${esc(x.hvorfor)}`}</li>`).join('')}</ul>`;
+  const tabel = (a) => `<table class="kt"><thead><tr><th>Mangler</th><th>Derfor</th><th>Madvarer</th></tr></thead><tbody>${(a || []).map(x => `<tr><th scope="row">${esc(x.navn)}</th><td>${esc(x.hvorfor)}</td><td>${esc(x.varer)}</td></tr>`).join('')}</tbody></table>`;
   return `
-    ${afsnit('De 5 vigtigste', `<ol class="kl">${k.vigtigst.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`)}
-    ${afsnit('Mod sult og overspisning', `<h3 class="ku">Mætter mest</h3>${punkter(k.sult.madvarer)}<h3 class="ku">Råd</h3>${punkter(k.sult.raad)}${k.sult.kilde ? `<p class="kn">Kilde: ${esc(k.sult.kilde)}</p>` : ''}`)}
+    ${afsnit('De 5 vigtigste', `<ol class="kl">${(k.vigtigst || []).map(x => `<li>${esc(x)}</li>`).join('')}</ol>`)}
+    ${afsnit('Mod sult og overspisning', `<h3 class="ku">Mætter mest</h3>${punkter(sult.madvarer)}<h3 class="ku">Råd</h3>${punkter(sult.raad)}${sult.kilde ? `<p class="kn">Kilde: ${esc(sult.kilde)}</p>` : ''}`)}
     ${afsnit('Bliv ved med at spise', punkter(k.behold))}
     ${afsnit('Det mangler du', tabel(k.mangler))}
     ${afsnit('Spis mindre af', punkter(k.mindre))}
@@ -209,7 +219,7 @@ function home() {
   if (!data.program.passes.length) return onboarding();
   // Ingen faste dage: du vælger selv. Et pas er grønt, når det er gennemført i denne uge (mandag til søndag).
   const aw = absWeek();
-  const doneIn = (pid) => data.sessions.filter(s => s.passId === pid && s.status === 'done' && !s.deleted && !s.imported && s.weekNo === aw).sort((x, y) => (y.date || '').localeCompare(x.date || ''))[0];
+  const doneIn = (pid) => data.sessions.filter(s => s.passId === pid && L.countsIn(data, s, aw)).sort((x, y) => (y.date || '').localeCompare(x.date || ''))[0];
   const startedThisWeek = data.sessions.some(s => !s.deleted && !s.imported && s.weekNo === aw);
   const prevDone = aw > 1 && !startedThisWeek && data.sessions.some(s => !s.deleted && !s.imported && s.weekNo === aw - 1);
   const lastAct = data.activities.filter(x => !x.deleted).sort((x, y) => y.date.localeCompare(x.date))[0];
@@ -246,7 +256,7 @@ function home() {
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v33';
+const APP_VERSION = 'v34';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;
@@ -282,10 +292,12 @@ const syncChip = () => `<span class="syncchip ${syncStatus.state}" role="status"
 onSyncStatus(() => {
   document.querySelectorAll('.syncchip').forEach(el => { el.className = `syncchip ${syncStatus.state}`; el.textContent = chipText(); });
   if (syncStatus.state !== 'ok') return;
+  keepWeek();
   // Er programmet ændret på en anden enhed, følger passet i gang med. Er passet slettet dér, forlades det.
   const changed = syncActive(); if (changed) save();
   if (location.hash.startsWith('#/pas') && !busy() && (changed || !active())) render();
 });
+onExternal(() => { if (!busy()) render(); });
 function syncBox() {
   return `<div class="syncbox">
     <div>${syncChip()}${syncStatus.detail ? `<small>Bekræftet i skyen: ${esc(syncStatus.detail)}</small>` : ''}</div>
@@ -329,8 +341,8 @@ const WU = 'traening.wu';
 const wuToday = (pid) => { try { const w = JSON.parse(localStorage.getItem(WU)); return w && w.pass === pid && w.date === L.today() ? w.done : []; } catch { return []; } };
 const wuAlone = () => { const [n, pid] = location.hash.replace(/^#\/?/, '').split('/'), s = active(); return n === 'opvarmning' && pid && s?.passId !== pid ? pid : null; };
 function warmup() {
-  const s = active(), alone = wuAlone(); if (!s && !alone) return go('#/');
-  const p = passById(alone || s.passId), list = p?.warmup || []; if (!p) return go('#/');
+  const s = active(), alone = wuAlone(); if (!s && !alone) return redirect('#/');
+  const p = passById(alone || s.passId), list = p?.warmup || []; if (!p) return redirect('#/');
   const done = alone ? wuToday(alone) : s.warmupDone, n = list.filter((_, i) => done[i]).length;
   app.innerHTML = `<section class="pad">
     <a class="crumb" href="#/opvarmninger">Opvarmning</a>
@@ -351,6 +363,7 @@ let wuOpen = null;
 function warmups() {
   ensureLib();
   const ps = data.program.passes.filter(p => !L.isMobPass(p)); wuOpen ??= (active() && passById(active().passId)?.id) || ps[0]?.id;
+  if (!ps.some(p => p.id === wuOpen)) wuOpen = ps[0]?.id;
   app.innerHTML = `<section class="pad"><a class="crumb" href="#/mere">Mere</a><h1 class="display">Opvarmning</h1>
     <div class="cats" role="group" aria-label="Træningsdag">${ps.map(p => `<button type="button" class="${p.id === wuOpen ? 'on' : ''}" data-act="wuDay" data-p="${p.id}" aria-pressed="${p.id === wuOpen}">${esc(p.name)}</button>`).join('')}</div>
     ${ps.filter(p => p.id === wuOpen).map(p => `${p.warmup?.length ? `<a class="btn primary wide" href="#/opvarmning/${p.id}">${icon('play')} Udfør opvarmning</a>` : '<p class="muted">Ingen opvarmning endnu. Tilføj den første øvelse herunder.</p>'}
@@ -392,7 +405,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 
 function session() {
-  const s = active(); if (!s) return go('#/');
+  const s = active(); if (!s) return redirect('#/');
   const p = passById(s.passId);
   if (!p || !s.entries.length) { app.innerHTML = `<section class="pad"><h1 class="display">Passet har ingen øvelser</h1><p class="muted">${p ? 'Læg øvelser i passet, så dukker de op her.' : 'Passet er slettet fra programmet. Loggede sæt kan stadig gemmes.'}</p>${p ? `<a class="btn primary wide" href="#/program/${p.id}">Ret passet</a>` : '<button class="btn primary wide" data-act="finish">Afslut og gem</button>'}<button class="btn danger wide" data-act="cancel">Slet dette pas</button></section>`; return; }
   const idx = Math.min(s.cursor || 0, s.entries.length - 1);
@@ -408,10 +421,11 @@ function session() {
   const target = entry.swappedFrom ? null : data.targets.find(t => t.id === entry.exerciseId && !t.deleted);
   const sugg = L.suggestNext(hist, variant, s.block);
   const oldNotes = L.notesFor(data, entry.swappedFrom ? null : entry.exerciseId, s.id, entry.name);
-  const nRows = Math.max(tgt.sets || 3, entry.sets.length) + (entry.extra || 0);
+  const nRows = Math.max((tgt.sets || 3) + (entry.extra || 0), entry.sets.length);
   // Pausen kører videre, selv om du går til næste øvelse for at stille op.
   const resting = rest && rest.until > Date.now();
   const restHere = resting && rest.exId === entry.exerciseId;
+  const rEx = (resting && exById(rest.exId)) || ex, rInfo = restInfo(s, rEx), rNow = s.restToday?.[rInfo.key];
   const pz = ex.pause;
   const pzWhere = pz ? data.program.passes.flatMap(q => q.exercises.filter(x => x.pause?.name === pz.name).map(x => `${x.name} (${q.name})`)) : [];
   const nextI = stepFrom(s, 1), prevI = stepFrom(s, -1), isLast = nextI < 0;
@@ -487,11 +501,11 @@ function session() {
       : (() => { const k = pair && partner >= 0 ? pair.first.id : ex.id, std = ex.restSec || 0, today = s.restToday?.[k];
           return `<button type="button" class="v vbtn" data-act="openRest" aria-label="Ændr pause"><b>Pause${today != null && today !== std ? ' i dag' : ''}</b><span>${today != null ? fmtRest(today) : std ? fmtRest(std) : 'ingen'}${today != null && today !== std ? ` <small>(standard ${fmtRest(std)})</small>` : ''}</span></button>`; })()}</div>
     <dialog class="sheet" id="restpick"><div class="sheet-in">
-      <h2>Pause for ${esc(label(entry))}</h2>
-      <p class="cuetext">Standard ${ex.restSec ? fmtRest(ex.restSec) : 'ingen'}${ex.restWhy ? `. ${esc(ex.restWhy)}` : ''}</p>
-      <div class="restgrid">${[60, 90, 120, 150, 180, 240, 300].map(v => `<button type="button" class="chip ${v === (s.restToday?.[pair && partner >= 0 ? pair.first.id : ex.id] ?? ex.restSec) ? 'on' : ''}" data-act="setRest" data-v="${v}">${fmtRest(v)}${v === ex.restSec ? ' ★' : ''}</button>`).join('')}</div>
+      <h2>Pause for ${esc(label(s.entries.find(e => e.exerciseId === rEx.id) || entry))}</h2>
+      <p class="cuetext">Standard ${rInfo.std ? fmtRest(rInfo.std) : 'ingen'}${rInfo.why ? `. ${esc(rInfo.why)}` : ''}</p>
+      <div class="restgrid">${[60, 90, 120, 150, 180, 240, 300].map(v => `<button type="button" class="chip ${v === (rNow ?? rInfo.std) ? 'on' : ''}" data-act="setRest" data-v="${v}">${fmtRest(v)}${v === rInfo.std ? ' ★' : ''}</button>`).join('')}</div>
       <p class="muted small">Gælder kun resten af dette pas. ★ er den anbefalede standard fra dine kilder.</p>
-      <div class="sheet-actions">${s.restToday?.[pair && partner >= 0 ? pair.first.id : ex.id] != null ? '<button type="button" class="btn" data-act="setRest" data-v="std">Tilbage til standard</button>' : ''}<button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div>
+      <div class="sheet-actions">${rNow != null ? '<button type="button" class="btn" data-act="setRest" data-v="std">Tilbage til standard</button>' : ''}<button type="button" class="btn ghost" data-act="closeSheets">Luk</button></div>
     </div></dialog>
     ${entry.swappedFrom ? `<p class="note-line amber">I stedet for ${esc(entry.swappedFrom)}${entry.swapNote ? `: ${esc(entry.swapNote)}` : ''}</p>` : ''}
     ${target && !goalAi && target.text ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
@@ -588,7 +602,8 @@ function session() {
     const kgI = rowIn(i, 'kg'), rpI = rowIn(i, 'reps'); if (!kgI || !rpI) return;
     if (i < entry.sets.length) {
       const reps = parseInt(rpI.value, 10), kg = num(kgI.value);
-      if (reps && entry.sets[i] && (reps !== entry.sets[i].reps || (kg || 0) !== entry.sets[i].kg)) { entry.sets[i] = { kg: kg || 0, reps }; upsert('sessions', s); toast('Sæt rettet'); }
+      if (kgI.value.trim() === '' || !(kg >= 0) || !(reps > 0)) { kgI.value = kgTxt(entry.sets[i].kg); rpI.value = entry.sets[i].reps; return toast('Skriv både kg og reps. Sættet er uændret', true); }
+      if (entry.sets[i] && (reps !== entry.sets[i].reps || (kg || 0) !== entry.sets[i].kg)) { entry.sets[i] = { kg: kg || 0, reps }; upsert('sessions', s); toast('Sæt rettet'); }
       return;
     }
     entry.draft[i] = { kg: kgI.value, reps: rpI.value }; save();
@@ -639,11 +654,11 @@ acts.done = ({ i }) => {
   const s = active(), entry = s.entries[s.cursor || 0], ex = exById(entry.exerciseId), mob = L.isMob(ex);
   const val = (f) => { const el = app.querySelector(`input[data-row="${i}"][data-f="${f}"]`); return el.value.trim() !== '' ? el.value : el.placeholder; };
   const kgRaw = mob ? 0 : num(val('kg'));
-  if (Number.isNaN(kgRaw)) return toast('Skriv kg (0 ved kropsvægt)', true);
+  if (!(kgRaw >= 0)) return toast('Skriv kg (0 ved kropsvægt)', true);
   const kg = kgRaw || 0;
   const reps = mob ? L.parseTarget(ex.variants?.std?.text || '').repLo || 1 : parseInt(val('reps'), 10);
-  if (!reps) return toast('Skriv antal reps', true);
-  unlockAudio(); L.markSet(s);
+  if (!(reps > 0)) return toast('Skriv antal reps', true);
+  unlockAudio(); s.undoStamp = { ex: entry.exerciseId, i: entry.sets.length, startedAt: s.startedAt, lastSetAt: s.lastSetAt }; L.markSet(s);
   entry.sets.push({ kg, reps }); delete entry.draft?.[i]; entry.skipped = undefined; focusNext = true;
   upsert('sessions', s);
   const pr = ex ? pairOf(passById(s.passId), ex) : null;
@@ -654,9 +669,9 @@ acts.done = ({ i }) => {
   if (live && pr.first === ex) { s.cursor = j; upsert('sessions', s); toast(`Superset: nu ${s.entries[j].name}`); return render(); }
   const restOn = live ? pr.first.id : entry.exerciseId;
   // Pause: dagens valg (sat via uret) vinder over programmets evidensbaserede standard.
-  const secs = s.restToday?.[restOn] ?? (ex?.restSec || (live ? pr.first.restSec : 0));
+  const secs = s.restToday?.[ex ? restInfo(s, ex).key : restOn] ?? (ex?.restSec || (live ? pr.first.restSec : 0));
   if (secs) {
-    rest = { start: Date.now(), until: Date.now() + secs * 1000, exId: restOn, setIdx: entry.sets.length - 1 }; localStorage.setItem('traening.rest', JSON.stringify(rest));
+    rest = { start: Date.now(), until: Date.now() + secs * 1000, exId: restOn, setIdx: entry.sets.length - 1 }; saveRest();
     if (live) { s.cursor = j; upsert('sessions', s); }
   } else if (live) { s.cursor = j; upsert('sessions', s); }
   render();
@@ -665,13 +680,14 @@ acts.undo = ({ i }) => {
   const s = active(), entry = s.entries[s.cursor || 0];
   if (+i !== entry.sets.length - 1) return toast('Fortryd det seneste sæt først', true);
   const [st] = entry.sets.splice(+i, 1); entry.pauseDone.splice(+i, 1); (entry.draft ||= {})[i] = st;
+  const us = s.undoStamp; if (us && us.ex === entry.exerciseId && us.i === +i) { s.startedAt = us.startedAt; s.lastSetAt = us.lastSetAt; } delete s.undoStamp;
   if (rest?.setIdx === +i) { rest = null; localStorage.removeItem('traening.rest'); }
   upsert('sessions', s); render();
 };
 acts.rmset = () => {
   const s = active(), e = s.entries[s.cursor || 0], ex = exById(e.exerciseId);
   const tgt = L.parseTarget(ex?.variants?.[s.block === 'deload' ? 'deload' : s.block]?.text || '');
-  const rows = Math.max(tgt.sets || 3, e.sets.length) + (e.extra || 0);
+  const rows = Math.max((tgt.sets || 3) + (e.extra || 0), e.sets.length);
   if (!(e.extra > 0)) return toast('Kun ekstra sæt kan fjernes her', true);
   if (rows - 1 < e.sets.length) return toast('Fortryd det seneste sæt først', true);
   e.extra -= 1; if (e.draft) delete e.draft[rows - 1];
@@ -693,20 +709,20 @@ acts.mobAdd = () => {
 };
 acts.pz = ({ v }) => {
   const s = active(), entry = s.entries[s.cursor || 0];
-  if (rest) { entry.pauseDone[rest.setIdx] = v === '1'; rest.pzDone = true; localStorage.setItem('traening.rest', JSON.stringify(rest)); }
+  if (rest) { entry.pauseDone[rest.setIdx] = v === '1'; rest.pzDone = true; saveRest(); }
   if (v === '1') setMob(entry, (entry.mobDone || 0) + 1);
   upsert('sessions', s); toast('Pauseøvelse udført. Pausen kører videre'); render();
 };
 // Pause-uret: vælg længde for resten af passet (programmets standard røres ikke).
 acts.openRest = () => $('#restpick')?.showModal();
 acts.setRest = ({ v }) => {
-  const s = active(), entry = s.entries[s.cursor || 0], ex = exById(entry.exerciseId), q = passById(s.passId);
-  const pr = ex ? pairOf(q, ex) : null, hasPartner = pr && s.entries.some(e => e.exerciseId === (pr.first === ex ? pr.second.id : pr.first.id));
-  const key = hasPartner ? pr.first.id : entry.exerciseId;
+  // Kører uret, gælder valget den pause, der kører, også når en anden øvelse vises.
+  const s = active(), entry = s.entries[s.cursor || 0], running = rest && rest.until > Date.now();
+  const ri = restInfo(s, exById(running ? rest.exId : entry.exerciseId)), key = ri.key || entry.exerciseId;
   s.restToday ||= {};
   if (v === 'std') delete s.restToday[key]; else s.restToday[key] = +v;
-  const secs = s.restToday[key] ?? (hasPartner ? pr.second.restSec : ex?.restSec) ?? 0;
-  if (rest && rest.exId === key) { rest.until = (rest.start || Date.now()) + secs * 1000; localStorage.setItem('traening.rest', JSON.stringify(rest)); }
+  const secs = s.restToday[key] ?? ri.std;
+  if (running) { rest.until = (rest.start || Date.now()) + secs * 1000; saveRest(); }
   upsert('sessions', s); acts.closeSheets(); toast(v === 'std' ? 'Standardpause igen' : `Pause ${fmtRest(+v)} resten af passet`); render();
 };
 acts.endrest = () => { rest = null; localStorage.removeItem('traening.rest'); render(); };
@@ -729,7 +745,7 @@ acts.openSwap = () => { acts.closeSheets(); const d = $('#swap'); d.showModal();
 acts.jumpClose = ({ i }) => { acts.closeSheets(); acts.jump({ i }); };
 acts.leave = () => { acts.closeSheets(); go('#/'); };
 acts.switchPass = () => { const s = active(); acts.closeSheets(); if (discard(s, `Skift fra ${passById(s.passId)?.name}?`)) go('#/'); };
-acts.rest15 = ({ d }) => { if (!rest) return; rest.until += +d * 1000; localStorage.setItem('traening.rest', JSON.stringify(rest)); render(); };
+acts.rest15 = ({ d }) => { if (!rest) return; rest.until += +d * 1000; saveRest(); render(); };
 acts.why = () => toast('Dobbeltprogression: ramte alle sæt øverste reps sidst, stiger vægten 2,5 kg');
 acts.form = ({ v }) => { const s = active(), n = $('#exnote'); if (n) s.entries[s.cursor || 0].note = n.value; s.form = s.form === v ? undefined : v; upsert('sessions', s); render(); };
 acts.move = ({ d }) => { focusNext = true; window.scrollTo(0, 0); const s = active(); const j = stepFrom(s, +d); if (j < 0) return; s.cursor = j; upsert('sessions', s); render(); };
@@ -762,7 +778,7 @@ app.addEventListener('input', (ev) => {
 acts.swapTo = ({ n }) => {
   const s = active(), e = s.entries[s.cursor || 0], ex = exById(e.exerciseId), base = ex?.name || e.swappedFrom || e.name;
   if (L.normName(n) === L.normName(e.name)) return acts.closeSheets();
-  if (e.sets.length && !confirm(`Du har logget ${e.sets.length} sæt som ${e.name}. Skal de flyttes med til ${n}?`)) return;
+  if (e.sets.length && !confirm(`Du har logget ${e.sets.length} sæt som ${e.name}. Skal de flyttes med til ${n}?`)) return false;
   L.setVariant(e, base, n); e.draft = {};
   const isNew = ex && L.normName(n) !== L.normName(base) && !(ex.alts || []).some(x => L.normName(x) === L.normName(n));
   if (isNew) (ex.alts ||= []).push(n);
@@ -770,8 +786,8 @@ acts.swapTo = ({ n }) => {
 };
 acts.swapNew = () => {
   const n = $('#swapq').value.trim(), ex = exById(active().entries[active().cursor || 0].exerciseId); if (!n) return;
-  if (!L.libFind(data, n)) (data.library ||= []).push(L.libNew(data, { name: n, kind: ex?.kind || 'styrke', grp: L.libFind(data, ex?.name)?.grp, std: ex?.variants?.std?.text, hyp: ex?.variants?.hyp?.text, deload: ex?.variants?.deload?.text, dose: ex?.variants?.std?.text, restSec: ex?.restSec }));
-  acts.swapTo({ n });
+  if (acts.swapTo({ n }) === false) return;
+  if (!L.libFind(data, n)) { (data.library ||= []).push(L.libNew(data, { name: n, kind: ex?.kind || 'styrke', grp: L.libFind(data, ex?.name)?.grp, std: ex?.variants?.std?.text, hyp: ex?.variants?.hyp?.text, deload: ex?.variants?.deload?.text, dose: ex?.variants?.std?.text, restSec: ex?.restSec })); save(); render(); }
 };
 acts.altRm = ({ n }) => {
   const s = active(), ex = exById(s.entries[s.cursor || 0].exerciseId); if (!ex || !confirm(`Fjern ${n} fra dine varianter? Historikken bevares.`)) return;
@@ -779,15 +795,16 @@ acts.altRm = ({ n }) => {
   acts.closeSheets(); saveProgram(); render();
 };
 acts.finish = () => {
-  const s = active();
+  const s = active(); if (!s) return;
   const done = s.entries.filter(e => e.sets.length).length;
   const nSets = s.entries.reduce((n, e) => n + e.sets.length, 0), vol = Math.round(s.entries.reduce((n, e) => n + e.sets.reduce((m, x) => m + (+x.kg || 0) * (+x.reps || 0), 0), 0));
   const mob = s.entries.reduce((n, e) => n + (e.mobDone || 0), 0);
   if (!confirm(`Afslut ${passById(s.passId)?.name}?\n\n${done} af ${s.entries.length} øvelser, ${nSets} sæt, ${vol} kg samlet løftet${mob ? `, mobilitet ${mob} sæt` : ''}.`)) return;
   app.querySelectorAll('dialog[open]').forEach(d => d.close());
   const wBefore = absWeek();
-  L.stampDone(s, wBefore, data.cycle.length); upsert('sessions', s);
+  delete s.undoStamp; L.stampDone(s, wBefore, data.cycle.length); upsert('sessions', s);
   const wAfter = absWeek();
+  keepWeek();
   acts.endrest(); sessionStorage.setItem('traening.wk', wAfter > wBefore ? String(L.weekInCycle(wBefore, data.cycle.length)) : ''); go('#/faerdig/' + s.id); autoSync();
 };
 
@@ -799,7 +816,7 @@ const repsOf = (sets) => sets.reduce((m, x) => m + (+x.reps || 0), 0);
 function seriesFor(exId, name) {
   return (name ? L.historyFor(data, null, null, name) : L.historyFor(data, exId)).slice().reverse().map(h => ({ h, sets: h.entry.sets, s: h.session }));
 }
-const METRICS = { kg: ['Topvægt', 'kg', (p) => topKg(p.sets) || repsOf(p.sets)], e1: ['Est. 1RM', 'kg', (p) => p.sets.reduce((m, x) => Math.max(m, L.e1rm(x.kg, x.reps)), 0)], vol: ['Volumen', 'kg', (p) => volOf(p.sets)] };
+const METRICS = { kg: ['Topvægt', 'kg', (p) => topKg(p.sets)], e1: ['Est. 1RM', 'kg', (p) => p.sets.reduce((m, x) => Math.max(m, L.e1rm(x.kg, x.reps)), 0)], vol: ['Volumen', 'kg', (p) => volOf(p.sets)] };
 let hMetric = 'kg', hRange = 'alle', hSel = null;
 function spark(vals) {
   if (vals.length < 2) return '';
@@ -809,12 +826,12 @@ function spark(vals) {
 // Historik: overblik øverst, derefter "Øvelser" (pr. pas, sammenklappelig) eller "Pas" (hver træning foldet ud).
 let hTab = 'ex';
 acts.hTab = ({ t }) => { hTab = t; render(); };
-const durOf = (s) => (s.startedAt && s.finishedAt ? Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) : null);
-const setPills = (sets, max = 99) => sets.slice(0, max).map(x => `<span>${x.kg ? kgTxt(x.kg) + '×' : ''}${x.reps}</span>`).join('') + (sets.length > max ? `<span class="more">+${sets.length - max}</span>` : '');
+const durOf = L.minsOf;
+const setPills = (all, max = 99) => { const sets = all.filter(x => x.reps != null); return !sets.length && all.length ? '<span>Udført</span>' : sets.slice(0, max).map(x => `<span>${x.kg ? kgTxt(x.kg) + '×' : ''}${x.reps}</span>`).join('') + (sets.length > max ? `<span class="more">+${sets.length - max}</span>` : ''); };
 function history(exId, name) {
   if (exId) return historyDetail(exId, name);
   const done = data.sessions.filter(s => s.status === 'done' && !s.deleted);
-  const wk = absWeek(), doneWk = done.filter(s => s.weekNo === wk && !s.imported && !L.isMobPass(passById(s.passId)));
+  const wk = absWeek(), doneWk = done.filter(s => L.countsIn(data, s, wk) && !L.isMobPass(passById(s.passId)));
   const setsWk = doneWk.reduce((n, s) => n + s.entries.reduce((m, e) => m + e.sets.length, 0), 0);
   const volWk = Math.round(doneWk.reduce((n, s) => n + s.entries.reduce((m, e) => m + volOf(e.sets), 0), 0));
   const mon = new Date(L.today() + 'T00:00:00'); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
@@ -824,12 +841,12 @@ function history(exId, name) {
   const strip = `<div class="hweeks" aria-label="Gennemførte pas de seneste uger">${weeks.map(({ w, n }) => `<div class="${w === wk ? 'now' : ''}"><i style="height:${Math.min(100, Math.round(n / nP * 100))}%"></i><small>U${L.weekInCycle(w, data.cycle.length)}</small></div>`).join('')}</div>`;
   const exTab = data.program.passes.map(p => {
     const cards = p.exercises.map(e => {
-      const ser = seriesFor(e.id), vals = ser.map(q => METRICS.kg[2](q)).filter(v => v > 0), last = ser[ser.length - 1];
+      const ser = seriesFor(e.id), noKg = ser.every(q => !topKg(q.sets)), vu = noKg ? 'reps' : 'kg', vals = ser.map(q => (noKg ? repsOf : topKg)(q.sets)).filter(v => v > 0), last = ser[ser.length - 1];
       const d = vals.length > 1 ? vals[vals.length - 1] - vals[vals.length - 2] : 0, best = vals.length ? Math.max(...vals) : 0;
       const isPr = vals.length > 1 && vals[vals.length - 1] === best;
       return `<a class="hx" data-n="${esc(e.name.toLowerCase())}" href="#/historik/${e.id}">
-        <div class="hx-top"><b>${esc(e.name)}</b>${isPr ? '<span class="pill pr">PR</span>' : vals.length > 1 && d ? `<span class="pill ${d > 0 ? 'up' : 'dn'}">${d > 0 ? '▲ +' : '▼ '}${kgTxt(d)} kg</span>` : ''}</div>
-        <div class="hx-body"><div>${last ? `<div class="setpills">${setPills(last.sets, 5)}</div><small class="muted">${last.s.date ? 'Sidst ' + fmtDate(last.s.date) : 'Importeret'}${best ? ` · bedste ${kgTxt(best)} kg` : ''} · ${ser.length} ${ser.length === 1 ? 'gang' : 'gange'}</small>` : '<small class="muted">Ikke logget endnu</small>'}</div>${spark(vals.slice(-8))}</div></a>`;
+        <div class="hx-top"><b>${esc(e.name)}</b>${isPr ? '<span class="pill pr">PR</span>' : vals.length > 1 && d ? `<span class="pill ${d > 0 ? 'up' : 'dn'}">${d > 0 ? '▲ +' : '▼ '}${kgTxt(d)} ${vu}</span>` : ''}</div>
+        <div class="hx-body"><div>${last ? `<div class="setpills">${setPills(last.sets, 5)}</div><small class="muted">${last.s.date ? 'Sidst ' + fmtDate(last.s.date) : 'Importeret'}${best ? ` · bedste ${kgTxt(best)} ${vu}` : ''} · ${ser.length} ${ser.length === 1 ? 'gang' : 'gange'}</small>` : '<small class="muted">Ikke logget endnu</small>'}</div>${spark(vals.slice(-8))}</div></a>`;
     }).join('');
     const logged = p.exercises.filter(e => seriesFor(e.id).length).length;
     return `<details class="hpass" open><summary><span class="ltr">${esc(p.id)}</span><span class="hp-main"><b>${esc(p.name)}</b><small>${logged} af ${p.exercises.length} øvelser har historik</small></span><span class="pz-open">${icon('chevd')}</span></summary><div class="hxs">${cards}</div></details>`;
@@ -837,7 +854,7 @@ function history(exId, name) {
   const list = done.slice().sort((a, b) => L.sortKey(b) - L.sortKey(a));
   const passTab = list.map(s => {
     const p = passById(s.passId), n = s.entries.reduce((m, e) => m + e.sets.length, 0), vol = Math.round(s.entries.reduce((m, e) => m + volOf(e.sets), 0)), mins = durOf(s);
-    const rows = s.entries.filter(e => e.sets.length || e.skipped || e.note).map(e => `<div class="hs-ex"><b>${esc(e.name)}${e.swappedFrom ? ` <small class="muted">(i stedet for ${esc(e.swappedFrom)})</small>` : ''}</b>${e.skipped ? '<small class="muted">Sprunget over</small>' : `<div class="setpills">${setPills(e.sets)}</div>`}${e.note ? `<small>${esc(e.note)}</small>` : ''}</div>`).join('');
+    const rows = s.entries.filter(e => e.sets.length || e.skipped || e.note).map(e => `<div class="hs-ex"><b>${esc(e.name)}${e.swappedFrom ? ` <small class="muted">(i stedet for ${esc(e.swappedFrom)})</small>` : ''}</b>${(e.skipped ? '<small class="muted">Sprunget over</small>' : '') + (e.sets.length ? `<div class="setpills">${setPills(e.sets)}</div>` : '')}${e.note ? `<small>${esc(e.note)}</small>` : ''}</div>`).join('');
     return `<details class="hsess"><summary><span class="ltr">${esc(s.passId)}</span><span class="hp-main"><b>${esc(p?.name || 'Pas ' + s.passId)}</b><small>${s.date ? fmtDate(s.date) : `Importeret · uge ${s.week}`}${s.block === 'deload' ? ' · deload' : ''}</small></span><span class="hs-meta">${n} sæt${mins ? `<br>${mins} min` : ''}</span></summary>
       <div class="hs-body"><div class="hs-stats"><span><b>${vol}</b> kg løftet</span>${mins ? `<span><b>${mins}</b> min</span>` : ''}<span><b>${s.entries.filter(e => e.sets.length).length}</b> øvelser</span></div>${rows || '<p class="muted">Ingen sæt logget.</p>'}${s.note ? `<p class="anote">${esc(s.note)}</p>` : ''}</div></details>`;
   }).join('') || '<p class="muted">Ingen færdige pas endnu.</p>';
@@ -878,7 +895,7 @@ function historyDetail(exId, name) {
     ${pts.length ? `<div class="readout"><b>${esc(lab(pts[sel]))}${pts[sel].s.block === 'deload' ? ', deload' : ''}</b><span>${esc(L.fmtSets(pts[sel].sets))}</span>${pts[sel].h.entry.note ? `<small>${esc(pts[sel].h.entry.note)}</small>` : ''}${sel === best ? '<em>Personlig rekord</em>' : ''}</div>` : ''}
     <h2 class="h2">Alle logninger</h2>
     <div class="hcards">${ser.slice().reverse().map(({ s, h }) => `<div class="hcard slim"><div class="hc-top"><b>${s.date ? fmtDate(s.date) : 'Importeret'}</b><span class="muted">uge ${s.week}${s.block === 'deload' ? ', deload' : ''}</span></div>
-      <div class="setpills">${h.entry.sets.map(x => `<span>${x.kg ? kgTxt(x.kg) + ' × ' : ''}${x.reps}</span>`).join('') || '<span class="muted">Ingen sæt</span>'}</div>
+      <div class="setpills">${setPills(h.entry.sets) || '<span class="muted">Ingen sæt</span>'}</div>
       ${h.entry.mobDone ? `<small class="muted">Mobilitet: ${h.entry.mobDone} sæt</small>` : ''}${h.entry.swappedFrom ? `<small class="muted">Byttet: ${esc(h.entry.name)}</small>` : ''}${h.entry.note ? `<small>${esc(h.entry.note)}</small>` : ''}</div>`).join('') || '<p class="muted">Ingen logninger endnu.</p>'}</div></section>`;
 }
 
@@ -903,7 +920,7 @@ function lineChart(pts, sel, best, unit) {
 // ---------------- Aktivitet ----------------
 const ACT_TYPES = ['Løb', 'Gåtur', 'Fodboldtræning', 'Fodboldkamp', 'Sprint', 'Cykling', 'Svømning', 'Mobilitet'];
 let editAct = null, actType = 'Løb';
-const paceOf = (a) => { if (!a.km || !a.minutes) return ''; const t = a.minutes / a.km; return `${Math.floor(t)}:${String(Math.round((t % 1) * 60)).padStart(2, '0')} min/km`; };
+const paceOf = (a) => { if (!a.km || !a.minutes) return ''; const t = Math.round(a.minutes / a.km * 60); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} min/km`; };
 acts.actType = ({ t }) => { actType = t; const el = $('#acttype'); if (el) el.value = t; document.querySelectorAll('.atype button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); };
 acts.editact = ({ id }) => { editAct = id; actView = 'log'; render(); window.scrollTo(0, 0); };
 acts.cancelact = () => { editAct = null; render(); };
@@ -917,7 +934,7 @@ function calEvents() {
   const m = new Map(); const add = (d, e) => { if (d) (m.get(d) || m.set(d, []).get(d)).push(e); };
   data.sessions.filter(s => s.status === 'done' && !s.deleted && !s.imported && s.date).forEach(s => {
     const p = passById(s.passId), n = s.entries.reduce((k, e) => k + e.sets.length, 0);
-    add(s.date, { k: 'pas', l: s.passId, t: p?.name || `Pas ${s.passId}`, sub: `${n} sæt${s.startedAt && s.finishedAt ? ', ' + Math.max(1, Math.round((new Date(s.finishedAt) - new Date(s.startedAt)) / 60000)) + ' min' : ''}` });
+    add(s.date, { k: 'pas', l: s.passId, t: p?.name || `Pas ${s.passId}`, sub: `${n} sæt${durOf(s) ? `, ${durOf(s)} min` : ''}` });
   });
   data.activities.filter(a => !a.deleted).forEach(a => add(a.date, { id: a.id, note: a.note, k: 'akt', l: (a.type || '?')[0].toUpperCase(), t: a.type, sub: [a.km ? `${kgTxt(a.km)} km` : '', a.minutes ? `${a.minutes} min` : '', a.kcal ? `${a.kcal} kcal` : ''].filter(Boolean).join(', ') }));
   return m;
@@ -938,7 +955,7 @@ function calendarView() {
     <div class="hcards">${sel.map(x => `<div class="hcard slim" ${x.id ? `data-act="editact" data-id="${x.id}" role="button" tabindex="0"` : ''}><div class="hc-top"><b>${esc(x.t)}</b><span class="pill ${x.k === 'pas' ? '' : 'up'}">${x.k === 'pas' ? 'Styrke' : 'Aktivitet'}</span></div>${x.sub ? `<small class="muted">${esc(x.sub)}</small>` : ''}${x.note ? `<p class="anote">${esc(x.note)}</p>` : ''}</div>`).join('') || '<p class="muted">Intet registreret denne dag.</p>'}</div>
   </section>`;
 }
-let noteDates = [L.today()];
+let noteDates = [L.today()], actDay = L.today();
 const dayAgo = (n) => { const d = new Date(L.today() + 'T00:00:00'); d.setDate(d.getDate() - n); return d.toLocaleDateString('sv-SE'); };
 function noteDatesHtml() { return noteDates.slice().sort().map(d => `<span class="dpill">${fmtDate(d)}<button type="button" data-act="nDateRm" data-d="${d}" aria-label="Fjern ${d}">×</button></span>`).join('') || '<span class="muted">Vælg mindst én dato</span>'; }
 function refreshNoteDates() { const el = $('#ndates'); if (el) el.innerHTML = noteDatesHtml(); }
@@ -946,6 +963,8 @@ acts.nDate = ({ v }) => { const d = v === 'today' ? L.today() : dayAgo(1); if (!
 acts.nDateRm = ({ d }) => { noteDates = noteDates.filter(x => x !== d); refreshNoteDates(); };
 const hintOf = (t) => { const p = L.parseActivity(t), out = []; if (t.trim()) out.push(['type', p.type, p.type]); if (p.minutes) out.push(['minutes', p.minutes, p.minutes + ' min']); if (p.km) out.push(['km', p.km, kgTxt(p.km) + ' km']); if (p.kcal) out.push(['kcal', p.kcal, p.kcal + ' kcal']); if (p.hr) out.push(['hr', p.hr, 'puls ' + p.hr]); return out; };
 function activity() {
+  // Står appen åben over midnat, følger de forvalgte datoer med.
+  if (actDay !== L.today()) { if (calSel === actDay) { calSel = L.today(); calMonth = calSel.slice(0, 7); } actDay = L.today(); noteDates = [actDay]; }
   if (actView === 'kal') return calendarView();
   const list = data.activities.filter(a => !a.deleted).sort((a, b) => (b.date + (b.createdAt || '')).localeCompare(a.date + (a.createdAt || '')));
   const cur = editAct ? data.activities.find(a => a.id === editAct) : null;
@@ -1002,7 +1021,8 @@ function activity() {
   $('#actf').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
-    const n = (v) => parseFloat(String(v).replace(',', '.')) || null;
+    const n = (v) => { const x = parseFloat(String(v).replace(',', '.')); return x > 0 ? x : null; };
+    if (!f.type.trim() || !f.date) return toast('Vælg type og dato', true);
     const item = { id: cur?.id || L.uid(), createdAt: cur?.createdAt || L.now(), date: f.date, type: f.type.trim(), minutes: n(f.minutes), km: n(f.km), kcal: n(f.kcal), hr: n(f.hr), note: f.note.trim() };
     upsert('activities', item);
     editAct = null; toast(cur ? 'Ændringer gemt' : 'Aktivitet gemt'); render();
@@ -1023,7 +1043,7 @@ function syncActive() {
   s.cursor = Math.max(0, s.entries.findIndex(e => e.exerciseId === cur)); touch(s); return true;
 }
 function programView(passId, exId) {
-  if (passId === 'pauser') { libCat = 'mobilitet'; return go('#/bibliotek'); }
+  if (passId === 'pauser') { libCat = 'mobilitet'; return redirect('#/bibliotek'); }
   ensureLib();
   if (passId && exId) return exerciseEditor(passId, exId);
   if (passId) return passEditor(passId);
@@ -1211,9 +1231,9 @@ function addTo(passId, it, wu) {
 }
 acts.libAddTo = ({ id }) => { const q = passById($('#addto').value), it = libById(id); if (!q) return toast('Vælg et pas først', true); addTo(q.id, it); saveProgram(); toast(`Lagt i ${q.name}`); render(); };
 acts.libDel = ({ id }) => {
-  const it = libById(id), u = L.libUses(data, it.name).filter(x => x.as !== 'opvarmning');
+  const it = libById(id), u = L.libUses(data, it.name);
   if (!confirm(`Slet ${it.name}?${u.length ? `\n\nDen fjernes også fra ${u.length} ${u.length === 1 ? 'sted' : 'steder'}: ${[...new Set(u.map(x => x.pass.name))].join(', ')}.` : ''}\n\nDin historik bevares.`)) return;
-  u.forEach(x => { if (x.as === 'pause') x.ex.pause = null; else dropEx(x.pass, x.ex); });
+  u.forEach(x => { if (x.as === 'opvarmning') x.pass.warmup = x.pass.warmup.filter(w => w !== x.o); else if (x.as === 'pause') x.ex.pause = null; else dropEx(x.pass, x.ex); });
   it.deleted = true; touch(it); saveProgram(!u.length); toast('Øvelse slettet'); go('#/bibliotek');
 };
 // Fjern en øvelse fra et pas (superset-koblinger ryddes, historik og bibliotek bevares).
@@ -1244,7 +1264,7 @@ acts.pickNew = ({ g }) => { const p = $('#pick').dataset.p; sessionStorage.setIt
 
 // Pas-siden: se hele passet, start det, og ret alt.
 function passEditor(passId) {
-  const p = passById(passId); if (!p) return go('#/program');
+  const p = passById(passId); if (!p) return redirect('#/program');
   ensureLib();
   const a = active(), b = block(), mobP = L.isMobPass(p), item = (n) => L.libFind(data, n) || { kind: 'mobilitet' };
   const ctl = (act, i) => `<span class="ctl"><button data-act="${act}" data-p="${p.id}" data-i="${i}" data-d="-1" aria-label="Flyt op">↑</button><button data-act="${act}" data-p="${p.id}" data-i="${i}" data-d="1" aria-label="Flyt ned">↓</button><button class="rm" data-act="${act}Rm" data-p="${p.id}" data-i="${i}" aria-label="Fjern fra passet">${icon('x')}</button></span>`;
@@ -1272,7 +1292,7 @@ function passEditor(passId) {
     <button class="btn danger wide" data-act="delpass" data-p="${p.id}">Slet ${esc(p.name)}</button></details></section>`;
   $('#pf').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const f = Object.fromEntries(new FormData(ev.target));
+    const f = Object.fromEntries(new FormData(ev.target)), p = passById(passId); if (!p) { toast('Passet findes ikke længere', true); return go('#/program'); }
     p.name = f.name.trim() || p.name; p.focus = f.focus.trim();
     if (f.warmup != null) p.warmup = f.warmup.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [step, dose = ''] = l.split('|').map(x => x.trim()); return { step, dose }; });
     saveProgram(); toast('Pas gemt'); render();
@@ -1312,8 +1332,9 @@ acts.moveex = ({ p, e }) => {
 };
 const restOpts = (cur) => [...new Set([0, 15, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, +cur || 0])].sort((a, b) => a - b).map(v => `<option value="${v}" ${v === (+cur || 0) ? 'selected' : ''}>${v ? fmtRest(v) : 'Ingen'}</option>`).join('');
 function exerciseEditor(passId, exId) {
-  const p = passById(passId), e = p?.exercises.find(x => x.id === exId); if (!e) return go('#/program');
+  const p = passById(passId), e = p?.exercises.find(x => x.id === exId); if (!e) return redirect('#/program');
   ensureLib();
+  const ssNow = e.ssWith || p.exercises.find(x => x.ssWith === e.id)?.id;
   const pz = e.pause || { name: '', dose: '' }, mob = L.isMob(e), it = L.libFind(data, e.name), mobs = sortedLib().filter(x => x.kind === 'mobilitet' || x.kind === 'skulder');
   app.innerHTML = `<section class="pad"><a class="crumb" href="#/program/${p.id}">${esc(p.name)}</a>
     <h1 class="display small">${esc(e.name)}</h1>
@@ -1324,7 +1345,7 @@ function exerciseEditor(passId, exId) {
       <label>Hypertrofi-blok<input name="hyp" value="${esc(e.variants.hyp?.text)}"></label>
       <label>Deload<input name="deload" value="${esc(e.variants.deload?.text)}"></label>`}
       <label>Pause efter sæt <small>ingen = direkte videre (superset)</small><select name="restSec">${restOpts(e.restSec)}</select></label>
-      <label>Superset med <small>springer til partneren efter hvert sæt</small><select name="ssWith"><option value="">Ingen</option>${p.exercises.filter(x => x.id !== e.id).map(x => `<option value="${esc(x.id)}" ${e.ssWith === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      <label>Superset med <small>springer til partneren efter hvert sæt</small><select name="ssWith"><option value="">Ingen</option>${p.exercises.filter(x => x.id !== e.id).map(x => `<option value="${esc(x.id)}" ${ssNow === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       ${mob ? '' : `<label>Mobilitet mellem sæt <small>fra dit bibliotek</small><select name="pzname" id="pzpick"><option value="">Ingen</option>${mobs.map(x => `<option value="${esc(x.name)}" ${L.normName(x.name) === L.normName(pz.name) ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <label id="pzdl" ${pz.name ? '' : 'hidden'}>Dosis mellem sæt<input name="pzdose" value="${esc(pz.dose)}"></label>`}
       <label>Mine faste noter <small>vises hver gang, og Claude læser dem</small><textarea name="notes" rows="3" placeholder="Fx brug maskine 2, sæde i hul 4, skulder ok under 30 kg">${esc(e.notes)}</textarea></label>
@@ -1342,9 +1363,10 @@ function exerciseEditor(passId, exId) {
     ev.preventDefault();
     const f = Object.fromEntries([...new FormData(ev.target)].map(([k, v]) => [k, v.trim()]));
     if (!/\d/.test(f.std)) return toast('Skriv sæt × reps, fx 3 × 8-10', true);
+    const p = passById(passId), e = p?.exercises.find(x => x.id === exId); if (!e) { toast('Øvelsen findes ikke længere i passet', true); return go('#/program'); }
     const ss = f.ssWith || undefined;
-    if (ss && ss !== e.ssWith) clearLinks(p, [e.id, ss]);
-    Object.assign(e, { restSec: +f.restSec || 0, ssWith: ss, notes: f.notes, group: f.group, restWhy: f.restWhy, whyDose: f.whyDose });
+    if (ss !== ssNow) { clearLinks(p, ss ? [e.id, ss] : [e.id]); e.ssWith = ss; }
+    Object.assign(e, { restSec: +f.restSec || 0, notes: f.notes, group: f.group, restWhy: f.restWhy, whyDose: f.whyDose });
     const v = (t) => ({ text: t });
     if (mob) { const d = L.normDose(f.std); e.variants = { std: v(d), hyp: v(d), deload: v(d) }; }
     else {
@@ -1394,8 +1416,8 @@ function settings() {
   $('#cf').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
-    c.weekOverride = { week: +f.week, setOn: L.today() }; c.block = f.block;
-    touch(c); save(); toast(`Uge ${f.week} gemt`); render();
+    const cy = data.cycle; L.setWeek(data, +f.week); cy.block = f.block;
+    touch(cy); save(); toast(`Uge ${f.week} gemt`); render();
   });
   $('#gf').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -1407,7 +1429,7 @@ function settings() {
   });
   $('#imp').addEventListener('change', async (ev) => {
     const file = ev.target.files[0]; if (!file) return;
-    try { replaceData(L.mergeData(data, JSON.parse(await file.text()))); toast('Importeret og flettet'); render(); } catch { toast('Filen er ikke gyldig JSON', true); }
+    try { const d = JSON.parse(await file.text()); if (!Array.isArray(d?.sessions) || !Array.isArray(d?.program?.passes) || !d.cycle) return toast('Filen er ikke en backup fra træningsappen', true); replaceData(L.mergeData(data, d)); toast('Importeret og flettet'); render(); } catch { toast('Filen er ikke gyldig JSON', true); }
   });
 }
 acts.export = () => {
@@ -1434,6 +1456,7 @@ if ('serviceWorker' in navigator && !isLocal) {
 }
 render();
 // Hent Claudes ændringer ved opstart, men ikke midt i et pas (sparer net og strøm).
+if (!cfg.token) keepWeek();
 if (cfg.token) runSync().then(() => { if (!location.hash.startsWith('#/pas') && !busy()) render(); });
 // iOS: vis trykfeedback (:active) og bed om varig lagring, så data ikke ryddes.
 document.addEventListener('touchstart', () => {}, { passive: true });

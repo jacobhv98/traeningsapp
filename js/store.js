@@ -13,7 +13,8 @@ export const empty = () => ({
 
 // Korrupt lager må ikke give hvid skærm: start tomt, og hent fra skyen ved næste synk.
 const readJson = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
-export let data = readJson(KEY) || empty();
+const stored = readJson(KEY);
+export let data = Array.isArray(stored?.sessions) && Array.isArray(stored.program?.passes) && stored.cycle ? stored : empty();
 export const cfg = Object.assign({ owner: 'jacobhv98', repo: 'traening-data', path: 'data.json', token: '', lastSync: '', dirty: false },
   readJson(CFG) || {});
 
@@ -22,7 +23,11 @@ export function save(markDirty = true) {
   if (markDirty) { cfg.dirty = true; rev++; queueSync(); }
   saveCfg();
 }
-export const saveCfg = () => localStorage.setItem(CFG, JSON.stringify(cfg));
+export const saveCfg = () => { try { localStorage.setItem(CFG, JSON.stringify(cfg)); } catch { /* fuldt lager: save() har sagt det */ } };
+// Er appen åben to steder på samme enhed, flettes den andens ændringer ind. Ellers overskriver den sidste den første.
+let external = () => {};
+export const onExternal = (fn) => { external = fn; };
+addEventListener('storage', (e) => { if (e.key !== KEY || !e.newValue) return; try { data = mergeData(data, JSON.parse(e.newValue)); external(); } catch { /* ulæselig: behold vores */ } });
 export function replaceData(d) { data = d; save(); }
 
 // Små hjælpere der altid stempler updatedAt, så synk-fletningen virker
@@ -118,7 +123,8 @@ export async function sync({ pushOnly = false } = {}) {
   // Bekræft: hent igen og tjek, at alle lokale poster ligger i skyen
   const check = await gh('GET');
   const checked = check ? JSON.parse(b64decode(check.content)) : null;
-  if (!verified(data, checked) && !verified(merged, checked)) throw new Error('Kunne ikke bekræfte, at data er gemt i skyen.');
+  // Sammenlign med det, der blev sendt. Et sæt logget imens sendes med næste synk.
+  if (!verified(JSON.parse(text), checked)) throw new Error('Kunne ikke bekræfte, at data er gemt i skyen.');
   // AI-klare tabeller ved siden af data.json (kun når intet pas er i gang; fejl her stopper ikke synk)
   if (!pushOnly) {
     try {

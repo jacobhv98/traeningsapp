@@ -674,3 +674,6 @@ button, a, .mc, .chip, input, select, textarea { touch-action: manipulation; }
 .ssw button.on { border-width: 2px; border-color: var(--purple); }
 /* v33: kostnoten i en kasse på Ernæring */
 #kostdata { margin-bottom: 14px; } #kostdata .nupd { margin: 4px 0 0; } #kostdata .kh { font-size: 18px; } #kostdata .kl { padding-left: 20px; }
+/* v34: lange ord og smalle skærme */
+.display, .lead, .hero h2, .h2, .crumb, .rw b, .pass-row b, .hp-main b { overflow-wrap: anywhere; }
+@media (max-width: 350px) { .kt { font-size: 12.5px; } .kt th, .kt td { padding-right: 6px; overflow-wrap: anywhere; } }
