@@ -677,3 +677,12 @@ button, a, .mc, .chip, input, select, textarea { touch-action: manipulation; }
 /* v34: lange ord og smalle skærme */
 .display, .lead, .hero h2, .h2, .crumb, .rw b, .pass-row b, .hp-main b { overflow-wrap: anywhere; }
 @media (max-width: 350px) { .kt { font-size: 12.5px; } .kt th, .kt td { padding-right: 6px; overflow-wrap: anywhere; } }
+/* Før passet: noter og principper */
+.rnotes, .princ { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rnotes li, .princ li { padding: 12px 16px; border-radius: 18px; background: var(--s1); border: 1px solid var(--line); overflow-wrap: anywhere; }
+.rnotes li.husk { border-color: color-mix(in srgb, var(--acc) 45%, transparent); }
+.rnotes b, .princ b { font-size: 16px; } .rnotes p, .princ p { margin: 2px 0 0; line-height: 1.4; } .rnotes p { white-space: pre-wrap; }
+.rnotes small, .princ small { display: block; margin-top: 3px; color: var(--sec); font-size: 12px; }
+.princ { counter-reset: pr; } .princ li { counter-increment: pr; position: relative; padding-left: 52px; }
+.princ li::before { content: counter(pr); position: absolute; left: 16px; top: 10px; width: 24px; text-align: center; font-size: 20px; font-weight: 800; color: var(--acc); }
+.readybar { position: sticky; bottom: calc(84px + env(safe-area-inset-bottom)); margin-top: 16px; } .readybar .btn { margin: 0; box-shadow: 0 10px 30px rgba(0,0,0,.6); }

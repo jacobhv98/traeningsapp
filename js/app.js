@@ -72,7 +72,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && sh
 
 // ---------------- Router ----------------
 const routes = {
-  '': home, opvarmning: warmup, opvarmninger: warmups, pas: session, historik: history, aktivitet: activity,
+  '': home, klar: readyView, opvarmning: warmup, opvarmninger: warmups, pas: session, historik: history, aktivitet: activity,
   program: programView, indstillinger: settings, mere: moreView, bibliotek: library, faerdig: doneView, ernaering: ernaeringView,
 };
 // Brugeren er i gang med at skrive eller har en dialog åben: tegn ikke hele siden om (tekst og tastatur ville forsvinde).
@@ -96,7 +96,7 @@ function render() {
   if (!newPage) { app.querySelectorAll('details').forEach(d => { if (keepOpen.includes(sig(d))) d.open = true; }); window.scrollTo(0, y); }
   document.body.dataset.view = name || 'home';
   if (name === 'pas') wake(); else unwake();
-  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === ({ program: 'mere', bibliotek: 'mere', indstillinger: 'mere', opvarmning: '', opvarmninger: 'mere', faerdig: '', pas: '' }[name] ?? (name || ''))));
+  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === ({ program: 'mere', bibliotek: 'mere', indstillinger: 'mere', opvarmning: '', opvarmninger: 'mere', klar: '', faerdig: '', pas: '' }[name] ?? (name || ''))));
   if (newPage) window.scrollTo(0, 0);
 }
 const go =(h) => { if (location.hash === h) render(); else location.hash = h; };
@@ -257,7 +257,7 @@ function home() {
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v36';
+const APP_VERSION = 'v37';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;
@@ -323,7 +323,7 @@ acts.start = ({ pass }) => {
   };
   upsert('sessions', s);
   localStorage.removeItem(WU);
-  go(p.warmup?.length && !s.warmupDone.some(Boolean) ? '#/opvarmning' : '#/pas');
+  go(L.isMobPass(p) ? afterReady(s) : '#/klar');
 };
 // Kassér et pas i gang. Er der logget sæt, nævnes det, så intet forsvinder ved et uheld.
 function discard(s, question) {
@@ -334,6 +334,21 @@ function discard(s, question) {
   return true;
 }
 acts.cancel = () => { const s = active(); acts.closeSheets(); if (discard(s, `Slet pas ${passById(s.passId)?.name}?`)) { toast('Passet er fortrudt'); go('#/'); } };
+
+// ---------------- Før passet: dine noter og 10 principper ----------------
+const afterReady = (s) => (passById(s.passId)?.warmup?.length && !s.warmupSkipped && !s.warmupDone.some(Boolean) && s.entries.every(e => !e.sets.length) ? '#/opvarmning' : '#/pas');
+function readyView() {
+  const s = active(), p = s && passById(s.passId); if (!p) return redirect('#/');
+  const r = L.recapNotes(data, p, s.id), when = (d) => (d ? fmtDate(d) : 'Gammelt ark'), to = afterReady(s);
+  app.innerHTML = `<section class="pad ready"><a class="crumb" href="#/">I dag</a><h1 class="display">${esc(p.name)}</h1>
+    <h2 class="h2">Dine noter</h2>
+    ${r.ex.length || r.pass ? `<ul class="rnotes">${r.pass ? `<li><small>Hele passet · ${when(r.pass.date)}</small><p>${esc(r.pass.text)}</p></li>` : ''}${r.ex.map(x => `<li class="${x.notes[0].husk ? 'husk' : ''}"><b>${esc(x.ex.name)}</b>${x.notes.map(n => `<p>${esc(n.text)}</p><small>${when(n.date)}</small>`).join('')}</li>`).join('')}</ul>` : '<p class="muted">Ingen noter til dette pas endnu.</p>'}
+    <p class="muted small">Skriv "husk" i en note til en øvelse, så bliver den ved med at stå her.</p>
+    <h2 class="h2">10 ting, der løfter din præstation</h2>
+    <ol class="princ">${L.PRINCIPLES.map(([t, x, k]) => `<li><b>${esc(t)}</b><p>${esc(x)}</p><small>${esc(k)}</small></li>`).join('')}</ol>
+    <div class="readybar"><a class="btn primary wide" href="${to}">${to === '#/opvarmning' ? 'Videre til opvarmning' : s.entries.some(e => e.sets.length) ? 'Tilbage til øvelsen' : 'Start øvelserne'}</a></div>
+  </section>`;
+}
 
 // ---------------- Opvarmning ----------------
 // Uden et pas i gang (#/opvarmning/A) gemmes afkrydsningen kun for i dag og følger med, hvis du starter passet bagefter.
@@ -576,6 +591,7 @@ function session() {
           <button class="btn" data-act="skipEx" value="skip">${entry.skipped ? 'Fortryd spring over' : 'Spring øvelsen over'}</button>
           <button type="button" class="btn" data-act="openSsFrom">${icon('link')} ${partner >= 0 ? 'Ret superset' : 'Lav superset'}</button>
           ${ex.id ? `<a class="btn" href="#/program/${p.id}/${ex.id}">Ret øvelsen i programmet</a>` : ''}
+          ${L.isMobPass(p) ? '' : '<a class="btn" href="#/klar">Vis noter og principper</a>'}
           ${p.warmup?.length ? '<a class="btn" href="#/opvarmning">Vis opvarmning</a>' : ''}
           <button class="btn ghost" value="close">Luk</button>
         </div>

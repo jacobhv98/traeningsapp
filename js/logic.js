@@ -156,6 +156,32 @@ export function notesFor(data, exerciseId, exceptSessionId, name) {
   return out.sort((a, b) => sortKey(b.session) - sortKey(a.session));
 }
 
+// Noter at læse før et pas: alle noter med "husk" (højst 3 pr. øvelse), ellers den seneste fra appen. Fra det gamle ark vises kun "husk"-noter.
+export function recapNotes(data, pass, exceptSessionId) {
+  const ok = (t) => t.length > 6 && /[a-zæøå]{3}/i.test(t) && !/^skipped/i.test(t);
+  const ex = pass.exercises.map(e => {
+    const all = notesFor(data, e.id, exceptSessionId).map(h => ({ text: h.entry.note.trim(), date: h.session.date || '', husk: /\bhusk/i.test(h.entry.note), old: !!h.session.imported })).filter(n => ok(n.text));
+    const uniq = all.filter((n, i) => all.findIndex(m => normName(m.text) === normName(n.text)) === i), husk = uniq.filter(n => n.husk).slice(0, 3);
+    return { ex: e, notes: husk.length ? husk : uniq.filter(n => !n.old).slice(0, 1) };
+  }).filter(x => x.notes.length);
+  const last = data.sessions.filter(s => s.passId === pass.id && !s.deleted && !s.imported && s.id !== exceptSessionId && s.status === 'done' && s.note?.trim() && !/^(importeret|overført) fra/i.test(s.note)).sort((x, y) => sortKey(y) - sortKey(x))[0];
+  return { ex, pass: last ? { text: last.note.trim(), date: last.date } : null };
+}
+
+// Ti greb med forskning bag, i den rækkefølge de bruges: [overskrift, hvad du gør, belæg]. Kun greb, der er slået op i en kilde.
+export const PRINCIPLES = [
+  ['Gejl dig op', 'Før et tungt sæt: brug 10-20 sekunder på at blive tændt og skarp.', 'Cusimano 2024: mentale greb gav mere kraft i 65 % af forsøgene'],
+  ['Se løftet for dig', 'Forestil dig et perfekt rep, og mærk bevægelsen, før du tager fat.', 'Cusimano 2024 (27 studier)'],
+  ['Tal til dig selv', 'Brug en kort, fast sætning, fx "pres, eksplodér".', 'Cusimano 2024: motiverende selvtale gav mere kraft'],
+  ['Tunge løft: flyt vægten', 'Bænk, row og squat: tænk på at presse stangen væk, ikke på musklen.', 'Grgic 2021: mere styrke i selve løftet'],
+  ['Små øvelser: mærk musklen', 'Curls, sidedelt og triceps: tænk på at klemme den muskel, du træner.', 'Forsøg 2018: biceps voksede 12,4 % mod 6,9 % (30 utrænede)'],
+  ['Så hurtigt op, du kan', 'Pres med fuld fart i hvert rep, også når vægten bevæger sig langsomt.', 'González-Badillo 2014: 18 % mod 10 % større 1RM i bænk (20 personer)'],
+  ['Fuldt bevægeudslag', 'Gå helt ned i strækket, så langt du kan uden smerte.', 'Pallarés 2021: mere styrke end halve reps'],
+  ['Tæt på udmattelse', 'Stop med 1-3 gode reps tilbage, medmindre programmet siger andet.', 'Robinson 2024: tættere på udmattelse giver mere muskelvækst'],
+  ['Hold hele pausen', 'Mindst 2 minutter efter de tunge løft og over 1 minut efter de små.', 'Singer 2024 og Schoenfelds lærebog'],
+  ['Drop sociale medier', 'Ingen scrolling lige før træning, og helst heller ikke i pauserne.', 'Gantois 2021: 30 min før gav færre kg løftet i squat (16 personer)'],
+];
+
 export function suggestNext(history, variant, block) {
   const ref = pickReference(history);
   const last = ref?.entry.sets?.filter(x => x.reps > 0).map(x => ({ kg: +x.kg || 0, reps: +x.reps })); // 0 kg = kropsvægt
