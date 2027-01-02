@@ -8,21 +8,16 @@ export const today = () => new Date().toLocaleDateString('sv-SE');
 const DAY = 86400000;
 const toDate = (s) => new Date(s + 'T00:00:00');
 
-// Uge i cyklussen (1..length). Manuel rettelse gælder fra den dag, den blev sat, og tæller videre derfra.
-export function currentWeek(cycle, dateStr = today()) {
-  const len = cycle.length || 8;
-  let base = cycle.startDate, offset = 0;
-  if (cycle.weekOverride) { base = cycle.weekOverride.setOn; offset = cycle.weekOverride.week - 1; }
-  // Ugerne regnes fra mandag, så cyklusugen og Hjem-skærmens mandag-søndag er den samme uge.
-  const mon = (s) => { const d = toDate(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; };
-  const days = Math.round((mon(dateStr) - mon(base)) / DAY);
-  const weeksSince = Math.max(0, Math.floor(days / 7));
-  return ((offset + weeksSince) % len) + 1;
+// Træningsugen følger kalenderen: hver mandag er en ny uge med alle pas klar, uanset hvor mange der blev gennemført.
+// Løbende ugetal (fortsætter efter cyklussens sidste uge). Manuel rettelse gælder fra den uge, den blev sat i, og tæller videre derfra.
+export function trainingAbsWeek(data, day = today()) {
+  const o = data.cycle.weekOverride, mon = (s) => { const d = toDate(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; };
+  const since = Math.round((mon(day) - mon(o ? o.setOn : data.cycle.startDate || day)) / DAY / 7);
+  return (o?.week || 1) + Math.max(0, since);
 }
 
 // Hvilken variant gælder: deload-ugen vinder, ellers den valgte blok (std/hyp).
-// Træningsuge efter gennemførte pas, ikke kalenderen: når alle pas i ugen er gennemført, går appen selv videre til næste uge.
-// Pas, der tæller i ugen: mobilitetsprogrammer og tomme pas holder ikke ugen tilbage.
+// Pas, der tæller i ugen: mobilitetsprogrammer og tomme pas tæller ikke med.
 export const isMobPass = (p) => p?.type === 'mobilitet';
 export const weekPasses = (data) => data.program.passes.filter(p => !isMobPass(p) && p.exercises.length);
 // Tæller passet som gennemført i træningsuge w? Bruges af både ugeberegningen og forsiden, så de aldrig er uenige.
@@ -31,26 +26,9 @@ export function countsIn(data, s, w) {
   const o = data.cycle.weekOverride, last = s.finishedAt ? dayOf(s.finishedAt) : s.date;
   return !s.deleted && !s.imported && s.status === 'done' && s.weekNo === w && (!o || !last || last >= o.setOn);
 }
-// Den nåede uge gemmes (cycle.reached), så et nyt pas i programmet ikke gør gamle uger ufærdige igen. Gælder kun, til ugen sættes i hånden.
-const overrideKey = (c) => (c.weekOverride ? `${c.weekOverride.week}|${c.weekOverride.setOn}` : '');
-export function trainingAbsWeek(data) {
-  const c = data.cycle, ids = weekPasses(data).map(p => p.id);
-  let w = Math.max(c.weekOverride?.week || 1, c.reached?.from === overrideKey(c) ? c.reached.abs : 0);
-  if (!ids.length) return w;
-  for (let guard = 0; guard < 400; guard++) {
-    const done = new Set(data.sessions.filter(x => countsIn(data, x, w)).map(x => x.passId));
-    if (ids.every(id => done.has(id))) w++; else break;
-  }
-  return w;
-}
-export function markReached(data) {
-  const c = data.cycle, abs = trainingAbsWeek(data);
-  if (abs <= Math.max(c.weekOverride?.week || 1, c.reached?.from === overrideKey(c) ? c.reached.abs : 0)) return false;
-  c.reached = { abs, from: overrideKey(c) }; return true;
-}
 // Ret ugen i hånden (1..length). Vælges den uge, man allerede er i, sker der intet. Cyklussens nummer bevares.
 export function setWeek(data, week, day = today()) {
-  const c = data.cycle, len = c.length || 8, cur = trainingAbsWeek(data);
+  const c = data.cycle, len = c.length || 8, cur = trainingAbsWeek(data, day);
   if (weekInCycle(cur, len) === week) return false;
   c.weekOverride = { week: Math.floor((cur - 1) / len) * len + week, setOn: day }; delete c.reached;
   return true;

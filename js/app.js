@@ -49,8 +49,6 @@ const stepFrom = (s, d) => L.stepIdx(s.entries.length, s.cursor || 0, d, (i) => 
 const exById = (id) => { for (const p of data.program.passes) for (const e of p.exercises) if (e.id === id) return e; return null; };
 const active = () => data.sessions.find(s => s.status === 'active' && !s.deleted);
 const absWeek = () => L.trainingAbsWeek(data);
-// Gem den nåede uge. Kaldes ved afslutning og efter en vellykket synk, så en gammel telefon aldrig overskriver skyens uge.
-const keepWeek = () => { if (L.markReached(data)) { touch(data.cycle); save(); } };
 const week = () => L.weekInCycle(absWeek(), data.cycle.length);
 const block = () => L.activeBlock(data.cycle, week());
 
@@ -68,6 +66,9 @@ const hushAudio = () => { try { if (audioCtx?.state === 'running') audioCtx.susp
 const unlockAudio = () => { if (!soundOn() || audioCtx) return; try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; audioCtx = new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume().then(() => { if (!beeping) hushAudio(); }).catch(() => {}); } catch {} };
 const beep = async () => { if (!soundOn() || !audioCtx || document.hidden) return; beeping = true; const end = () => { beeping = false; hushAudio(); }; try { await audioCtx.resume(); const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.18; o.connect(g); g.connect(audioCtx.destination); o.onended = end; o.start(); o.stop(audioCtx.currentTime + 0.28); } catch { end(); } };
 document.addEventListener('visibilitychange', () => { if (document.hidden) { beeping = false; hushAudio(); } });
+// Har appen ligget åben i baggrunden til en ny dag, tegnes forsiden igen, så en ny uge vises med det samme.
+let shownDay = L.today();
+document.addEventListener('visibilitychange', () => { if (!document.hidden && shownDay !== L.today()) { shownDay = L.today(); if (!busy() && !location.hash.startsWith('#/pas')) render(); } });
 
 // ---------------- Router ----------------
 const routes = {
@@ -120,7 +121,7 @@ function doneView(id) {
   const prs = s.entries.map(e => { const prior = L.historyFor(data, e.swappedFrom ? null : e.exerciseId, s.id, e.name).reduce((m, h) => Math.max(m, ...h.entry.sets.map(x => L.e1rm(x.kg, x.reps))), 0); const now = e.sets.reduce((m, x) => Math.max(m, L.e1rm(x.kg, x.reps)), 0); return prior > 0 && now > prior ? e.name : null; }).filter(Boolean);
   const wk = sessionStorage.getItem('traening.wk');
   app.innerHTML = `<section class="pad fin"><div class="fin-ic">${icon('check')}</div><h1 class="display">${esc(p?.name || 'Pas')} er gemt</h1>
-    ${wk ? `<p class="fin-wk">Uge ${wk} er færdig. Næste uge er klar.</p>` : ''}
+    ${wk ? `<p class="fin-wk">Uge ${wk} er færdig. Næste uge starter på mandag.</p>` : ''}
     <div class="stats two"><div><small>Sæt</small><b>${nSets}</b></div><div><small>Samlet løftet</small><b>${vol} kg</b></div><div><small>Tid</small><b>${mins ? mins + ' min' : '–'}</b></div><div><small>Mobilitet</small><b>${mob ? mob + ' sæt' : '–'}</b></div></div>
     ${prs.length ? `<h2 class="h2">Nye rekorder</h2><div class="hcards">${prs.map(n => `<div class="hcard slim"><div class="hc-top"><b>${esc(n)}</b><span class="pill up">PR</span></div></div>`).join('')}</div>` : ''}
     ${(() => { const aw = absWeek(), nx = L.weekPasses(data).find(q => !data.sessions.some(x => x.passId === q.id && L.countsIn(data, x, aw)));
@@ -238,8 +239,8 @@ function home() {
     <div class="weeks" aria-label="Uge ${w} af ${data.cycle.length}">${Array.from({ length: data.cycle.length }, (_, i) => `<i class="${i + 1 < w ? 'past' : i + 1 === w ? 'now' : ''} ${i + 1 === dl ? 'dl' : ''}"></i>`).join('')}</div>
     ${stale ? `<article class="stale"><b>${esc(passById(a.passId)?.name || 'Pas')} fra ${fmtDate(a.date)} er ikke afsluttet</b><span>${a.entries.reduce((n, e) => n + e.sets.length, 0)} sæt logget. Hvad vil du gøre?</span>
       <div class="stale-a"><a class="btn small" href="#/pas">Fortsæt</a><button class="btn small primary" data-act="finish">Afslut og gem</button><button class="btn small danger" data-act="cancel">Slet</button></div></article>` : ''}
-    ${prevDone ? `<article class="weekdone"><b>Uge ${L.weekInCycle(aw - 1, data.cycle.length)} er færdig</b><span>Nu er det uge ${w}. Alle pas er klar igen.</span></article>` : ''}
-    ${allDone ? `<article class="hero ok"><span class="lab">Denne uge</span><h2>Alle pas er færdige</h2><p class="okp">${passes.length} af ${passes.length} gennemført. Godt arbejde.</p></article>` : `
+    ${prevDone ? `<article class="weekdone"><b>Ny uge: uge ${w}</b><span>Alle pas er klar igen.</span></article>` : ''}
+    ${allDone ? `<article class="hero ok"><span class="lab">Denne uge</span><h2>Alle pas er færdige</h2><p class="okp">${passes.length} af ${passes.length} gennemført. Godt arbejde. Næste uge starter på mandag.</p></article>` : `
     <article class="hero">
       <span class="lab">${a ? 'I gang' : 'Næste pas'}</span>
       <h2>${esc(hero.name)}</h2>
@@ -256,7 +257,7 @@ function home() {
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v34';
+const APP_VERSION = 'v35';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;
@@ -292,7 +293,6 @@ const syncChip = () => `<span class="syncchip ${syncStatus.state}" role="status"
 onSyncStatus(() => {
   document.querySelectorAll('.syncchip').forEach(el => { el.className = `syncchip ${syncStatus.state}`; el.textContent = chipText(); });
   if (syncStatus.state !== 'ok') return;
-  keepWeek();
   // Er programmet ændret på en anden enhed, følger passet i gang med. Er passet slettet dér, forlades det.
   const changed = syncActive(); if (changed) save();
   if (location.hash.startsWith('#/pas') && !busy() && (changed || !active())) render();
@@ -801,11 +801,10 @@ acts.finish = () => {
   const mob = s.entries.reduce((n, e) => n + (e.mobDone || 0), 0);
   if (!confirm(`Afslut ${passById(s.passId)?.name}?\n\n${done} af ${s.entries.length} øvelser, ${nSets} sæt, ${vol} kg samlet løftet${mob ? `, mobilitet ${mob} sæt` : ''}.`)) return;
   app.querySelectorAll('dialog[open]').forEach(d => d.close());
-  const wBefore = absWeek();
-  delete s.undoStamp; L.stampDone(s, wBefore, data.cycle.length); upsert('sessions', s);
-  const wAfter = absWeek();
-  keepWeek();
-  acts.endrest(); sessionStorage.setItem('traening.wk', wAfter > wBefore ? String(L.weekInCycle(wBefore, data.cycle.length)) : ''); go('#/faerdig/' + s.id); autoSync();
+  // Afsluttes passet først i en ny uge, hører det stadig til ugen med det seneste sæt.
+  const left = () => L.weekPasses(data).some(p => !data.sessions.some(x => x.passId === p.id && L.countsIn(data, x, absWeek()))), before = left();
+  delete s.undoStamp; L.stampDone(s, L.trainingAbsWeek(data, s.lastSetAt ? L.dayOf(s.lastSetAt) : L.today()), data.cycle.length); upsert('sessions', s);
+  acts.endrest(); sessionStorage.setItem('traening.wk', before && !left() ? String(week()) : ''); go('#/faerdig/' + s.id); autoSync();
 };
 
 // ---------------- Historik ----------------
@@ -1391,6 +1390,7 @@ function settings() {
     <form id="cf" class="form">
       <label>Denne uge er uge<select name="week">${Array.from({ length: c.length }, (_, i) => `<option ${i + 1 === week() ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>
       <label>Blok<select name="block"><option value="std">Standard</option><option value="hyp" ${c.block === 'hyp' ? 'selected' : ''}>Hypertrofi-blok</option></select></label>
+      <p class="muted">Ugen skifter selv hver mandag.</p>
       <button class="btn primary wide">Gem uge og blok</button>
     </form>
     <h2 class="h2">Synk med GitHub</h2>
@@ -1456,7 +1456,6 @@ if ('serviceWorker' in navigator && !isLocal) {
 }
 render();
 // Hent Claudes ændringer ved opstart, men ikke midt i et pas (sparer net og strøm).
-if (!cfg.token) keepWeek();
 if (cfg.token) runSync().then(() => { if (!location.hash.startsWith('#/pas') && !busy()) render(); });
 // iOS: vis trykfeedback (:active) og bed om varig lagring, så data ikke ryddes.
 document.addEventListener('touchstart', () => {}, { passive: true });
