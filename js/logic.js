@@ -158,7 +158,7 @@ export function notesFor(data, exerciseId, exceptSessionId, name) {
 
 export function suggestNext(history, variant, block) {
   const ref = pickReference(history);
-  const last = ref?.entry.sets?.filter(x => x.kg > 0 && x.reps > 0);
+  const last = ref?.entry.sets?.filter(x => x.reps > 0).map(x => ({ kg: +x.kg || 0, reps: +x.reps })); // 0 kg = kropsvægt
   if (!last || !last.length) return null;
   const { sets: nTgt, repLo, repHi } = parseTarget(variant?.text || '');
   const n = Math.max(nTgt || last.length, 1);
@@ -167,10 +167,14 @@ export function suggestNext(history, variant, block) {
   const build = (f) => Array.from({ length: n }, (_, j) => f(lastAt(j), j));
   const from = ref !== history[0] ? `Sidst var du ${history[0].session.form}, så målet bygger på dit pas ${toDate(ref.session.date).toLocaleDateString('da-DK', { day: 'numeric', month: 'short' })} ` : '';
   const wrap = (sets, why) => ({ sets, kg: sets[0].kg, reps: sets[0].reps, why: from ? from + '· ' + why.replace(/ sidst/, ' dér') : why });
+  if (block === 'deload' && !top) return wrap(build(x => ({ kg: 0, reps: repLo || x.reps })), 'Deload: kun kropsvægt, let og kontrolleret');
   if (block === 'deload') return wrap(build(x => ({ kg: Math.round(+x.kg * 0.6 / 2.5) * 2.5, reps: repLo || x.reps })), 'Deload: ca. 60 % af sidste vægt, let og kontrolleret');
   if (!repHi || !repLo) return null;
   const atTop = last.filter(x => +x.kg === top);
-  if (atTop.every(x => +x.reps >= repHi)) return wrap(build(() => ({ kg: top + 2.5, reps: repLo })), `Alle sæt ramte ${repHi} reps sidst, så vægten stiger 2,5 kg`);
+  // Kropsvægt: kun øvelser, der kan laves med ekstra vægt (navnet siger det, eller det er gjort før), får kg på. Ellers flere reps.
+  if (!top && atTop.every(x => x.reps >= repHi) && !history.some(h => /weighted|med vægt/i.test(h.entry.name || '') || h.entry.sets.some(x => x.kg > 0)))
+    return wrap(build(x => ({ kg: 0, reps: x.reps + 1 })), `Alle sæt ramte ${repHi} reps sidst, så gå én rep op eller vælg en sværere udgave`);
+  if (atTop.every(x => +x.reps >= repHi)) return wrap(build(() => ({ kg: top + 2.5, reps: repLo })), top ? `Alle sæt ramte ${repHi} reps sidst, så vægten stiger 2,5 kg` : `Alle sæt ramte ${repHi} reps med kropsvægt sidst, så start med 2,5 kg ekstra`);
   return wrap(build(x => ({ kg: +x.kg, reps: Math.min(+x.reps + 1, repHi) })), `Hvert sæt sigter én rep over sidst (højst ${repHi})`);
 }
 

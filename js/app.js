@@ -257,7 +257,7 @@ function home() {
   </section>`;
 }
 // Første gang: forbind til det private data-repo. Programmet hentes derfra.
-const APP_VERSION = 'v35';
+const APP_VERSION = 'v36';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Tr%C3%A6ningsapp&description=Synk+af+tr%C3%A6ningsdata&target_name=jacobhv98&expires_in=none&contents=write';
 function onboarding() {
   const url = TOKEN_URL;
@@ -511,7 +511,7 @@ function session() {
     ${target && !goalAi && target.text ? `<p class="note-line acc">Coach: ${esc(target.text)}</p>` : ''}
     ${goalSets.length ? `<div class="goal ${goalAi ? 'ai' : ''}">
       <b class="goal-h">${goalAi ? `Din træner, uge ${target.week ?? L.weekInCycle(absWeek(), data.cycle.length)} (kg × reps)` : 'Mål i dag (kg × reps)'}</b>
-      <ol class="goal-l">${goalSets.map((x, i) => `<li><span>Sæt ${i + 1}</span><b>${x.kg ? kgTxt(x.kg) + '×' : ''}${x.reps}</b></li>`).join('')}</ol>
+      <ol class="goal-l">${goalSets.map((x, i) => `<li><span>Sæt ${i + 1}</span><b>${x.kg ? kgTxt(x.kg) + '×' : ''}${x.reps}${x.kg ? '' : ' reps'}</b></li>`).join('')}</ol>
       <small>${esc(goalAi ? (target.text || '') : ('Appens forslag: ' + (sugg?.why || '')))}</small>
     </div>` : ''}
     ${entry.skipped ? '<p class="note-line red">Sprunget over i dag</p>' : ''}
